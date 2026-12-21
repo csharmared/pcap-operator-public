@@ -51,8 +51,9 @@ spec:
 
     Features:
     - CR-driven capture pipeline (validate → schedule → capture → upload → ready)
+    - Simultaneous multi-target captures and rolling sessions with max file size
     - Filenames: `<nodename>_<podname>_<namespace>_<timestamp>_<node|pod>.pcap`
-    - Interface selection (primary and secondary NICs)
+    - Per-target interface selection (primary and secondary NICs)
     - Standalone dashboard Route for create/status/download
     - OpenShift Console plugin registration (Networking)
 
