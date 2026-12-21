@@ -11,6 +11,7 @@ Build and push three artifacts to a registry your cluster can pull:
 |-------|---------|
 | `pcap-operator` | Operator + dashboard API/UI |
 | `pcap-capture` | Privileged tcpdump Job image |
+| `pcap-console-plugin` | OpenShift Console dynamic plugin |
 | `pcap-operator-bundle` (optional) | OLM bundle for OperatorHub / catalog |
 
 ```bash

@@ -5,13 +5,14 @@
 VERSION ?= 0.1.0
 IMG_OPERATOR ?= quay.io/example/pcap-operator:$(VERSION)
 IMG_CAPTURE ?= quay.io/example/pcap-capture:$(VERSION)
+IMG_CONSOLE_PLUGIN ?= quay.io/example/pcap-console-plugin:$(VERSION)
 IMG_BUNDLE ?= quay.io/example/pcap-operator-bundle:$(VERSION)
 IMG_CATALOG ?= quay.io/example/pcap-operator-catalog:$(VERSION)
 
-.PHONY: help build test ui docker-build docker-push bundle bundle-build install-manifests
+.PHONY: help build test ui console-plugin docker-build docker-push bundle bundle-build install-manifests
 
 help:
-	@echo "Targets: build test ui docker-build docker-push bundle bundle-build install-manifests"
+	@echo "Targets: build test ui console-plugin docker-build docker-push bundle bundle-build install-manifests"
 
 build:
 	go build -o bin/manager ./cmd
@@ -22,13 +23,18 @@ test:
 ui:
 	cd ui/standalone && npm ci && npm run build
 
-docker-build: ui
+console-plugin:
+	cd ui/console-plugin && npm ci && npm run build
+
+docker-build: ui console-plugin
 	podman build -t $(IMG_OPERATOR) -f Dockerfile .
 	podman build -t $(IMG_CAPTURE) -f capture-image/Dockerfile capture-image
+	podman build -t $(IMG_CONSOLE_PLUGIN) -f ui/console-plugin/Dockerfile ui/console-plugin
 
 docker-push:
 	podman push $(IMG_OPERATOR)
 	podman push $(IMG_CAPTURE)
+	podman push $(IMG_CONSOLE_PLUGIN)
 
 # Refresh CSV image refs (sed-friendly placeholders)
 bundle:
