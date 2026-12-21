@@ -8,7 +8,8 @@ OpenShift operator for **node** and **pod** packet captures driven by a `PacketC
 - **Rolling capture** — timed rounds with match-IP analysis; prune and retry until traffic is found
 - Interface picker (primary + secondary NICs)
 - OpenShift **Console plugin** under Networking
-- OLM **ClusterServiceVersion** — appears as **Packet Capture Operator** under Installed Operators
+- OLM **CatalogSource + Subscription** — Packet Capture Operator under Installed Operators (with Subscription channel)
+- Packaged for **RHOCP / Operator catalogue** contribution (`docs/CATALOG.md`)
 
 Compatible with **OpenShift 4.12+** (forward-compatible toward OCP 5).
 
@@ -25,22 +26,24 @@ cd pcap-operator-public
 The script:
 
 1. Creates namespace `pcap-system`
-2. Builds operator, capture, and console-plugin images **in-cluster** (OpenShift Binary Builds — no external registry required)
-3. Installs the CRD, SCC, and OLM CSV (**Packet Capture Operator**)
+2. Builds operator, capture, console-plugin, **bundle**, and **catalog** images in-cluster
+3. Creates **CatalogSource** + **Subscription** (channel `alpha`) so the operator has a real Subscription
 4. Enables the Console plugin and dashboard Route
 
 Verify:
 
 ```bash
-oc -n pcap-system get csv
-# NAME                    DISPLAY                   PHASE
-# pcap-operator.v0.1.0    Packet Capture Operator   Succeeded
+oc -n pcap-system get subscription,csv
+# NAME            PACKAGE         SOURCE                   CHANNEL
+# pcap-operator   pcap-operator   pcap-operator-catalog    alpha
 
 oc get crd packetcaptures.network.pcap.io
 oc -n pcap-system get route pcap-dashboard
 ```
 
-In the OpenShift console: **Ecosystem → Installed Operators → Packet Capture Operator**.
+In the OpenShift console: **Ecosystem → Installed Operators → Packet Capture Operator → Subscription**.
+
+Catalogue / RHOCP publishing: **[docs/CATALOG.md](docs/CATALOG.md)**
 
 ## Capture approach
 

@@ -9,10 +9,10 @@ IMG_CONSOLE_PLUGIN ?= quay.io/example/pcap-console-plugin:$(VERSION)
 IMG_BUNDLE ?= quay.io/example/pcap-operator-bundle:$(VERSION)
 IMG_CATALOG ?= quay.io/example/pcap-operator-catalog:$(VERSION)
 
-.PHONY: help build test ui console-plugin docker-build docker-push bundle bundle-build install-manifests
+.PHONY: help build test ui console-plugin docker-build docker-push bundle bundle-build catalog-build install-manifests
 
 help:
-	@echo "Targets: build test ui console-plugin docker-build docker-push bundle bundle-build install-manifests"
+	@echo "Targets: build test ui console-plugin docker-build docker-push bundle bundle-build catalog-build install-manifests"
 
 build:
 	go build -o bin/manager ./cmd
@@ -44,6 +44,10 @@ bundle:
 
 bundle-build: bundle
 	podman build -t $(IMG_BUNDLE) -f bundle.Dockerfile .
+
+catalog-build: bundle-build
+	BUNDLE_IMG=$(IMG_BUNDLE) ./hack/gen-catalog.sh $(IMG_BUNDLE)
+	podman build -t $(IMG_CATALOG) -f catalog.Dockerfile .
 
 install-manifests:
 	./hack/install.sh

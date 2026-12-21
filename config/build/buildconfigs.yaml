@@ -16,6 +16,18 @@ metadata:
   name: pcap-console-plugin
   namespace: pcap-system
 ---
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: pcap-operator-bundle
+  namespace: pcap-system
+---
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: pcap-operator-catalog
+  namespace: pcap-system
+---
 apiVersion: build.openshift.io/v1
 kind: BuildConfig
 metadata:
@@ -71,4 +83,42 @@ spec:
     to:
       kind: ImageStreamTag
       name: pcap-console-plugin:latest
+  triggers: []
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: pcap-operator-bundle
+  namespace: pcap-system
+spec:
+  source:
+    type: Binary
+    binary: {}
+  strategy:
+    type: Docker
+    dockerStrategy:
+      dockerfilePath: bundle.Dockerfile
+  output:
+    to:
+      kind: ImageStreamTag
+      name: pcap-operator-bundle:latest
+  triggers: []
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: pcap-operator-catalog
+  namespace: pcap-system
+spec:
+  source:
+    type: Binary
+    binary: {}
+  strategy:
+    type: Docker
+    dockerStrategy:
+      dockerfilePath: catalog.Dockerfile
+  output:
+    to:
+      kind: ImageStreamTag
+      name: pcap-operator-catalog:latest
   triggers: []

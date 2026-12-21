@@ -3,10 +3,8 @@
 # Prerequisites: oc logged in as cluster-admin. No external registry required —
 # images are built in-cluster via OpenShift Binary Builds.
 #
-# Result:
-#   - CRD packetcaptures.network.pcap.io
-#   - CSV "Packet Capture Operator" under Ecosystem → Installed Operators
-#   - Dashboard Route + Console plugin (Networking → Packet Capture)
+# Installs via OLM CatalogSource + Subscription so Installed Operators shows
+# a real Subscription (channel alpha, catalog pcap-operator-catalog).
 #
 # Usage:
 #   oc login ...
@@ -21,12 +19,15 @@ INTERNAL_REG="image-registry.openshift-image-registry.svc:5000/${NS}"
 IMG_OPERATOR="${IMG_OPERATOR:-${INTERNAL_REG}/pcap-operator:latest}"
 IMG_CAPTURE="${IMG_CAPTURE:-${INTERNAL_REG}/pcap-capture:latest}"
 IMG_CONSOLE_PLUGIN="${IMG_CONSOLE_PLUGIN:-${INTERNAL_REG}/pcap-console-plugin:latest}"
+IMG_BUNDLE="${IMG_BUNDLE:-${INTERNAL_REG}/pcap-operator-bundle:latest}"
+IMG_CATALOG="${IMG_CATALOG:-${INTERNAL_REG}/pcap-operator-catalog:latest}"
 SKIP_BUILD="${SKIP_BUILD:-0}"
 
 need() { command -v "$1" >/dev/null || { echo "missing required command: $1" >&2; exit 1; }; }
 need oc
 need sed
-
+need curl
+need python3
 
 echo "==> Checking cluster login"
 oc whoami >/dev/null
@@ -51,47 +52,206 @@ else
   echo "==> SKIP_BUILD=1 — reusing existing ImageStream tags"
 fi
 
-echo "==> CRD + RBAC + SCC"
+echo "==> Staging OLM bundle with cluster image refs"
+STAGE="$(mktemp -d)"
+trap 'rm -rf "${STAGE}"' EXIT
+mkdir -p "${STAGE}/bundle/manifests" "${STAGE}/bundle/metadata"
+cp -a "${ROOT}/bundle/metadata/." "${STAGE}/bundle/metadata/"
+cp -a "${ROOT}/bundle/manifests/." "${STAGE}/bundle/manifests/"
+# bundle.Dockerfile expects COPY bundle/manifests from repo root layout
+cp "${ROOT}/bundle.Dockerfile" "${STAGE}/bundle.Dockerfile"
+# Fix Dockerfile paths for staged root (context = STAGE with bundle/ subdir)
+cat > "${STAGE}/bundle.Dockerfile" <<'EOF'
+FROM scratch
+LABEL operators.operatorframework.io.bundle.mediatype.v1=registry+v1
+LABEL operators.operatorframework.io.bundle.manifests.v1=manifests/
+LABEL operators.operatorframework.io.bundle.metadata.v1=metadata/
+LABEL operators.operatorframework.io.bundle.package.v1=pcap-operator
+LABEL operators.operatorframework.io.bundle.channels.v1=alpha
+LABEL operators.operatorframework.io.bundle.channel.default.v1=alpha
+LABEL com.redhat.openshift.versions="v4.12-v4.21"
+COPY bundle/manifests /manifests/
+COPY bundle/metadata /metadata/
+EOF
+
+sed -i \
+  -e "s|quay.io/example/pcap-operator:0.1.0|${IMG_OPERATOR}|g" \
+  -e "s|quay.io/example/pcap-capture:0.1.0|${IMG_CAPTURE}|g" \
+  -e "s|namespace: pcap-system|namespace: ${NS}|g" \
+  "${STAGE}/bundle/manifests/pcap-operator.clusterserviceversion.yaml"
+
+echo "==> Building bundle image"
+# Binary build context must include bundle.Dockerfile at root
+oc -n "${NS}" start-build pcap-operator-bundle --from-dir="${STAGE}" --follow
+
+echo "==> Generating file-based catalog"
+BUNDLE_IMG="${IMG_BUNDLE}" "${ROOT}/hack/gen-catalog.sh" "${STAGE}/bundle" "${STAGE}/catalog"
+
+# In-cluster builds may not pull quay.io/operator-framework/opm reliably.
+# Stage a UBI catalog image that embeds local opm + grpc_health_probe (required by OLM probes).
+arch="$(uname -m)"
+case "${arch}" in
+  x86_64|amd64) arch=amd64 ;;
+  aarch64|arm64) arch=arm64 ;;
+esac
+OPM_VERSION="${OPM_VERSION:-v1.48.0}"
+GRPC_HEALTH_PROBE_VERSION="${GRPC_HEALTH_PROBE_VERSION:-v0.4.37}"
+mkdir -p "${ROOT}/bin"
+if [[ ! -x "${ROOT}/bin/opm" ]]; then
+  echo "==> Downloading opm ${OPM_VERSION}"
+  curl -fsSL -o "${ROOT}/bin/opm" \
+    "https://github.com/operator-framework/operator-registry/releases/download/${OPM_VERSION}/linux-${arch}-opm"
+  chmod +x "${ROOT}/bin/opm"
+fi
+if [[ ! -x "${ROOT}/bin/grpc_health_probe" ]]; then
+  echo "==> Downloading grpc_health_probe ${GRPC_HEALTH_PROBE_VERSION}"
+  curl -fsSL -o "${ROOT}/bin/grpc_health_probe" \
+    "https://github.com/grpc-ecosystem/grpc-health-probe/releases/download/${GRPC_HEALTH_PROBE_VERSION}/grpc_health_probe-linux-${arch}"
+  chmod +x "${ROOT}/bin/grpc_health_probe"
+fi
+cp "${ROOT}/bin/opm" "${STAGE}/opm"
+cp "${ROOT}/bin/grpc_health_probe" "${STAGE}/grpc_health_probe"
+cat > "${STAGE}/catalog.Dockerfile" <<'EOF'
+FROM registry.access.redhat.com/ubi9/ubi-minimal:latest
+USER 0
+COPY opm /bin/opm
+COPY grpc_health_probe /bin/grpc_health_probe
+RUN chmod +x /bin/opm /bin/grpc_health_probe
+COPY catalog/ /configs/
+RUN /bin/opm validate /configs \
+ && /bin/opm serve /configs --cache-dir=/tmp/cache --cache-only \
+ && chown -R 1001:0 /configs /tmp/cache \
+ && chmod -R g+rwX /configs /tmp/cache
+USER 1001
+ENTRYPOINT ["/bin/opm"]
+CMD ["serve", "/configs", "--cache-dir=/tmp/cache"]
+EOF
+
+echo "==> Building catalog image"
+if ! oc -n "${NS}" start-build pcap-operator-catalog --from-dir="${STAGE}" --follow; then
+  echo "ERROR: catalog image build failed" >&2
+  exit 1
+fi
+
+echo "==> Allow marketplace / OLM to pull catalog + bundle from ${NS}"
+oc policy add-role-to-group system:image-puller system:serviceaccounts:openshift-marketplace -n "${NS}" 2>/dev/null || true
+oc policy add-role-to-group system:image-puller system:serviceaccounts:openshift-operator-lifecycle-manager -n "${NS}" 2>/dev/null || true
+
+echo "==> CRD extras (SCC / capture SA) — Subscription owns operator RBAC via CSV"
 oc apply -f "${ROOT}/config/crd/bases/network.pcap.io_packetcaptures.yaml"
-# Rewrite namespaces in RBAC if needed
 if [[ "${NS}" == "pcap-system" ]]; then
-  oc apply -f "${ROOT}/config/rbac/role.yaml"
+  oc apply -f "${ROOT}/config/rbac/capture-sa.yaml"
   oc apply -f "${ROOT}/config/scc/pcap-capture-scc.yaml"
 else
-  sed "s|pcap-system|${NS}|g" "${ROOT}/config/rbac/role.yaml" | oc apply -f -
+  sed "s|pcap-system|${NS}|g" "${ROOT}/config/rbac/capture-sa.yaml" | oc apply -f -
   sed "s|pcap-system|${NS}|g" "${ROOT}/config/scc/pcap-capture-scc.yaml" | oc apply -f -
 fi
 
-echo "==> OperatorGroup (OLM)"
+echo "==> OperatorGroup"
 if [[ "${NS}" == "pcap-system" ]]; then
   oc apply -f "${ROOT}/config/olm/operatorgroup.yaml"
 else
   sed "s|pcap-system|${NS}|g" "${ROOT}/config/olm/operatorgroup.yaml" | oc apply -f -
 fi
 
-# Remove a previous non-OLM Deployment so the CSV can own the pods.
-if oc -n "${NS}" get deploy pcap-operator >/dev/null 2>&1; then
-  OWNER="$(oc -n "${NS}" get deploy pcap-operator -o jsonpath='{.metadata.ownerReferences[0].kind}' 2>/dev/null || true)"
-  if [[ "${OWNER}" != "ClusterServiceVersion" ]]; then
-    echo "==> Removing non-OLM Deployment so CSV can own pcap-operator"
-    oc -n "${NS}" delete deploy pcap-operator --wait=false || true
-    sleep 2
+# Remove a CSV that was applied without a Subscription so OLM can take over cleanly.
+if oc -n "${NS}" get csv "${CSV_NAME}" >/dev/null 2>&1; then
+  SUB_OWNED="$(oc -n "${NS}" get csv "${CSV_NAME}" -o jsonpath='{.metadata.labels.operators\.coreos\.com/pcap-operator\.pcap-system}' 2>/dev/null || true)"
+  if [[ -z "${SUB_OWNED}" ]]; then
+    echo "==> Replacing direct CSV install with Subscription-managed CSV"
+    oc -n "${NS}" delete csv "${CSV_NAME}" --wait=false || true
+    sleep 3
   fi
 fi
+# Drop stale subscription / installplans if recreating
+oc -n "${NS}" delete subscription pcap-operator --ignore-not-found || true
+oc -n "${NS}" delete installplan --all --ignore-not-found || true
 
-echo "==> ClusterServiceVersion (${CSV_NAME}) — Packet Capture Operator"
-TMP_CSV="$(mktemp)"
-sed \
-  -e "s|quay.io/example/pcap-operator:0.1.0|${IMG_OPERATOR}|g" \
-  -e "s|quay.io/example/pcap-capture:0.1.0|${IMG_CAPTURE}|g" \
-  -e "s|namespace: pcap-system|namespace: ${NS}|g" \
-  "${ROOT}/bundle/manifests/pcap-operator.clusterserviceversion.yaml" > "${TMP_CSV}"
-oc apply -f "${TMP_CSV}"
-rm -f "${TMP_CSV}"
+# OLM caches unpacked bundles in openshift-marketplace ConfigMaps keyed by image
+# reference (often :latest). Clear ours so a rebuilt bundle is re-unpacked —
+# stale caches can keep unsupported objects (e.g. SCC) and fail InstallPlans.
+echo "==> Clearing stale OLM unpack cache for pcap-operator-bundle"
+oc -n openshift-marketplace get cm -o json > "${STAGE}/mkt-cms.json"
+python3 - "${STAGE}/mkt-cms.json" <<'PY'
+import json, subprocess, sys
+cm = json.load(open(sys.argv[1]))
+for item in cm.get("items", []):
+    meta = item.get("metadata") or {}
+    ann = meta.get("annotations") or {}
+    owners = meta.get("ownerReferences") or []
+    src = ann.get("olm.sourceImage", "")
+    owner_names = [o.get("name") for o in owners]
+    keys = list((item.get("binaryData") or {}).keys()) + list((item.get("data") or {}).keys())
+    hit = (
+        "pcap-operator-catalog" in owner_names
+        or "pcap-operator-bundle" in src
+        or any(k.startswith("pcap-") or "packetcapture" in k for k in keys)
+    )
+    if hit:
+        name = meta["name"]
+        print(f"    delete cm/{name}")
+        subprocess.call(["oc", "-n", "openshift-marketplace", "delete", "cm", name, "--ignore-not-found"])
+PY
 
+echo "==> CatalogSource (openshift-marketplace)"
+cat <<EOF | oc apply -f -
+apiVersion: operators.coreos.com/v1alpha1
+kind: CatalogSource
+metadata:
+  name: pcap-operator-catalog
+  namespace: openshift-marketplace
+  labels:
+    app.kubernetes.io/name: pcap-operator
+spec:
+  displayName: Packet Capture Operator Catalog
+  publisher: Community
+  sourceType: grpc
+  image: ${IMG_CATALOG}
+  updateStrategy:
+    registryPoll:
+      interval: 10m
+  grpcPodConfig:
+    securityContextConfig: restricted
+EOF
 
-echo "==> Waiting for CSV Succeeded"
-for _ in $(seq 1 72); do
+echo "==> Waiting for CatalogSource READY"
+CATALOG_READY=0
+for _ in $(seq 1 60); do
+  STATE="$(oc -n openshift-marketplace get catalogsource pcap-operator-catalog -o jsonpath='{.status.connectionState.lastObservedState}' 2>/dev/null || true)"
+  echo "    catalog state: ${STATE:-…}"
+  if [[ "${STATE}" == "READY" ]]; then
+    CATALOG_READY=1
+    break
+  fi
+  sleep 5
+done
+if [[ "${CATALOG_READY}" != "1" ]]; then
+  echo "ERROR: CatalogSource pcap-operator-catalog did not become READY" >&2
+  oc -n openshift-marketplace get catalogsource pcap-operator-catalog -o yaml >&2 || true
+  oc -n openshift-marketplace get pods -l olm.catalogSource=pcap-operator-catalog -o wide >&2 || true
+  exit 1
+fi
+
+echo "==> Subscription"
+cat <<EOF | oc apply -f -
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: pcap-operator
+  namespace: ${NS}
+  labels:
+    app.kubernetes.io/name: pcap-operator
+spec:
+  channel: alpha
+  name: pcap-operator
+  source: pcap-operator-catalog
+  sourceNamespace: openshift-marketplace
+  installPlanApproval: Automatic
+  startingCSV: ${CSV_NAME}
+EOF
+
+echo "==> Waiting for CSV Succeeded (Subscription)"
+for _ in $(seq 1 90); do
   PHASE="$(oc -n "${NS}" get csv "${CSV_NAME}" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
   REASON="$(oc -n "${NS}" get csv "${CSV_NAME}" -o jsonpath='{.status.reason}' 2>/dev/null || true)"
   if [[ "${PHASE}" == "Succeeded" ]]; then
@@ -103,12 +263,12 @@ for _ in $(seq 1 72); do
     oc -n "${NS}" get csv "${CSV_NAME}" -o yaml | sed -n '/^status:/,$p' | head -80 >&2 || true
     exit 1
   fi
-  echo "    CSV phase: ${PHASE:-Pending} (${REASON:-…})"
+  echo "    CSV phase: ${PHASE:-Pending} (${REASON:-waiting for InstallPlan…})"
   sleep 5
 done
 PHASE="$(oc -n "${NS}" get csv "${CSV_NAME}" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
 if [[ "${PHASE}" != "Succeeded" ]]; then
-  echo "WARN: CSV not Succeeded yet (phase=${PHASE}). Check: oc -n ${NS} get csv ${CSV_NAME} -o yaml" >&2
+  echo "WARN: CSV not Succeeded yet (phase=${PHASE}). Check: oc -n ${NS} get sub,ip,csv" >&2
 fi
 
 echo "==> Dashboard Service / Route"
@@ -173,15 +333,17 @@ fi
 
 echo
 echo "============================================================"
-echo " Packet Capture Operator installed"
+echo " Packet Capture Operator installed (Subscription)"
 echo "============================================================"
-echo " Installed Operators : Packet Capture Operator (${CSV_NAME})"
-echo " Namespace           : ${NS}"
-echo " CRD                 : packetcaptures.network.pcap.io"
-echo " Dashboard           : https://${ROUTE_HOST:-<pending>}"
-echo " Console             : Networking → Packet Capture"
+echo " Subscription         : pcap-operator (${NS})"
+echo " CatalogSource        : pcap-operator-catalog (openshift-marketplace)"
+echo " Channel              : alpha"
+echo " CSV                  : ${CSV_NAME}"
+echo " Dashboard            : https://${ROUTE_HOST:-<pending>}"
+echo " Console              : Networking → Packet Capture"
 echo
 echo " Verify:"
-echo "   oc -n ${NS} get csv,deploy,route"
-echo "   oc get crd packetcaptures.network.pcap.io"
+echo "   oc -n ${NS} get subscription,csv,installplan"
+echo "   oc -n openshift-marketplace get catalogsource pcap-operator-catalog"
+echo " Catalogue docs: docs/CATALOG.md"
 echo "============================================================"

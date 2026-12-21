@@ -12,7 +12,7 @@ cd pcap-operator-public
 ./hack/install.sh
 ```
 
-This builds images in-cluster and installs an OLM **ClusterServiceVersion** so **Packet Capture Operator** appears under **Ecosystem → Installed Operators**. It also installs:
+This builds images in-cluster and installs via OLM **CatalogSource + Subscription** so **Packet Capture Operator** appears under **Ecosystem → Installed Operators** with a real **Subscription** tab. It also installs:
 
 - CRD `packetcaptures.network.pcap.io`
 - Capture ServiceAccount + SCC

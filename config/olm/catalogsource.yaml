@@ -1,0 +1,18 @@
+apiVersion: operators.coreos.com/v1alpha1
+kind: CatalogSource
+metadata:
+  name: pcap-operator-catalog
+  namespace: openshift-marketplace
+  labels:
+    app.kubernetes.io/name: pcap-operator
+spec:
+  displayName: Packet Capture Operator Catalog
+  publisher: Community
+  sourceType: grpc
+  # Overridden by install script to the in-cluster catalog ImageStream tag.
+  image: image-registry.openshift-image-registry.svc:5000/pcap-system/pcap-operator-catalog:latest
+  updateStrategy:
+    registryPoll:
+      interval: 10m
+  grpcPodConfig:
+    securityContextConfig: restricted
