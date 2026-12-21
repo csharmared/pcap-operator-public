@@ -1,0 +1,20 @@
+[
+  {
+    "type": "console.navigation/href",
+    "properties": {
+      "id": "pcap-dashboard",
+      "name": "Packet Capture",
+      "href": "/pcap",
+      "perspective": "admin",
+      "section": "networking"
+    }
+  },
+  {
+    "type": "console.page/route",
+    "properties": {
+      "exact": true,
+      "path": "/pcap",
+      "component": { "$codeRef": "PcapPage" }
+    }
+  }
+]

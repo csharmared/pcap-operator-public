@@ -1,0 +1,15 @@
+---
+apiVersion: network.pcap.io/v1alpha1
+kind: PacketCapture
+metadata:
+  name: sample-pod-capture
+  namespace: pcap-system
+spec:
+  target:
+    type: Pod
+    pod:
+      namespace: default
+      name: POD_NAME
+  duration: 30s
+  filter: ""
+  ttlSecondsAfterFinished: 3600

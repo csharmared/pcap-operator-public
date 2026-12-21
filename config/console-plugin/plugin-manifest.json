@@ -1,0 +1,32 @@
+{
+  "name": "pcap-console-plugin",
+  "version": "0.1.0",
+  "displayName": "Packet Capture",
+  "description": "Node and pod packet capture dashboard",
+  "dependencies": {
+    "@console/pluginAPI": "*"
+  },
+  "extensions": [
+    {
+      "type": "console.navigation/href",
+      "properties": {
+        "id": "pcap-dashboard",
+        "name": "Packet Capture",
+        "href": "/pcap-dashboard",
+        "perspective": "admin",
+        "section": "networking"
+      }
+    },
+    {
+      "type": "console.page/route",
+      "properties": {
+        "exact": false,
+        "path": "/pcap-dashboard",
+        "component": { "$codeRef": "PcapPage" }
+      }
+    }
+  ],
+  "exposedModules": {
+    "PcapPage": "./PcapPage"
+  }
+}

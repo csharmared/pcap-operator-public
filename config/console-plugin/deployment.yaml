@@ -1,0 +1,142 @@
+---
+# OpenShift Console plugin Service + ConsolePlugin CR.
+# A ConsoleLink to the dashboard Route is created by hack/install.sh after the Route is ready.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pcap-console-plugin
+  namespace: pcap-system
+  labels:
+    app.kubernetes.io/name: pcap-console-plugin
+    app.kubernetes.io/part-of: pcap-operator
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: pcap-console-plugin
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: pcap-console-plugin
+    spec:
+      containers:
+        - name: plugin
+          image: registry.access.redhat.com/ubi9/nginx-124:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: https
+              containerPort: 9443
+          volumeMounts:
+            - name: nginx-conf
+              mountPath: /etc/nginx/nginx.conf
+              subPath: nginx.conf
+            - name: manifest
+              mountPath: /usr/share/nginx/html/plugin-manifest.json
+              subPath: plugin-manifest.json
+            - name: serving-cert
+              mountPath: /var/serving-cert
+              readOnly: true
+          resources:
+            requests:
+              cpu: 20m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          readinessProbe:
+            tcpSocket:
+              port: https
+            initialDelaySeconds: 3
+            periodSeconds: 10
+      volumes:
+        - name: nginx-conf
+          configMap:
+            name: pcap-console-plugin-nginx
+        - name: manifest
+          configMap:
+            name: pcap-console-plugin-manifest
+        - name: serving-cert
+          secret:
+            secretName: pcap-console-plugin-cert
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pcap-console-plugin
+  namespace: pcap-system
+  labels:
+    app.kubernetes.io/name: pcap-console-plugin
+    console.openshift.io/plugin: "true"
+  annotations:
+    service.alpha.openshift.io/serving-cert-secret-name: pcap-console-plugin-cert
+spec:
+  selector:
+    app.kubernetes.io/name: pcap-console-plugin
+  ports:
+    - name: https
+      port: 9443
+      targetPort: https
+---
+apiVersion: console.openshift.io/v1
+kind: ConsolePlugin
+metadata:
+  name: pcap-console-plugin
+spec:
+  displayName: Packet Capture
+  backend:
+    type: Service
+    service:
+      name: pcap-console-plugin
+      namespace: pcap-system
+      port: 9443
+      basePath: /
+  i18n:
+    loadType: Preload
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pcap-console-plugin-nginx
+  namespace: pcap-system
+data:
+  nginx.conf: |
+    worker_processes 1;
+    error_log /dev/stderr warn;
+    pid /tmp/nginx.pid;
+    events { worker_connections 64; }
+    http {
+      include /etc/nginx/mime.types;
+      default_type application/octet-stream;
+      access_log /dev/stdout;
+      server {
+        listen 9443 ssl;
+        server_name _;
+        ssl_certificate     /var/serving-cert/tls.crt;
+        ssl_certificate_key /var/serving-cert/tls.key;
+        location = /plugin-manifest.json {
+          alias /usr/share/nginx/html/plugin-manifest.json;
+          add_header Cache-Control "no-cache";
+          add_header Access-Control-Allow-Origin *;
+        }
+        location / {
+          return 302 /plugin-manifest.json;
+        }
+      }
+    }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pcap-console-plugin-manifest
+  namespace: pcap-system
+data:
+  plugin-manifest.json: |
+    {
+      "name": "pcap-console-plugin",
+      "version": "0.1.0",
+      "displayName": "Packet Capture",
+      "description": "Node and pod packet capture",
+      "dependencies": { "@console/pluginAPI": "*" },
+      "extensions": [],
+      "exposedModules": {}
+    }

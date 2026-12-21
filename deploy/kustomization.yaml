@@ -1,0 +1,9 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../config/crd/bases/network.pcap.io_packetcaptures.yaml
+  - ../config/rbac/role.yaml
+  - ../config/scc/pcap-capture-scc.yaml
+  - ../config/manager/deployment.yaml
+  - ../config/route/route.yaml
+  - ../config/console-plugin/deployment.yaml

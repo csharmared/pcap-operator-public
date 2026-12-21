@@ -1,0 +1,97 @@
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: pcap-system
+  labels:
+    app.kubernetes.io/name: pcap-operator
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pcap-operator
+  namespace: pcap-system
+  labels:
+    app.kubernetes.io/name: pcap-operator
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: pcap-operator
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: pcap-operator
+    spec:
+      serviceAccountName: pcap-operator
+      containers:
+        - name: manager
+          image: image-registry.openshift-image-registry.svc:5000/pcap-system/pcap-operator:latest
+          imagePullPolicy: Always
+          args:
+            - --leader-elect=false
+            - --api-bind-address=:8443
+            - --artifacts-dir=/artifacts
+            - --ui-dir=/ui
+            - --capture-image=image-registry.openshift-image-registry.svc:5000/pcap-system/pcap-capture:latest
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          ports:
+            - name: api
+              containerPort: 8443
+            - name: metrics
+              containerPort: 8080
+            - name: health
+              containerPort: 8081
+          volumeMounts:
+            - name: artifacts
+              mountPath: /artifacts
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+      volumes:
+        - name: artifacts
+          emptyDir:
+            sizeLimit: 10Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pcap-operator
+  namespace: pcap-system
+  labels:
+    app.kubernetes.io/name: pcap-operator
+spec:
+  selector:
+    app.kubernetes.io/name: pcap-operator
+  ports:
+    - name: http
+      port: 80
+      targetPort: api
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pcap-operator-config
+  namespace: pcap-system
+data:
+  downloadBaseURL: ""

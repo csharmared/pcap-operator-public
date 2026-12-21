@@ -1,0 +1,12 @@
+{
+  "name": "pcap-console-plugin",
+  "version": "0.1.0",
+  "displayName": "Packet Capture",
+  "description": "Node and pod packet capture dashboard for OpenShift",
+  "exposedModules": {
+    "PcapPage": "./src/components/PcapPage.tsx"
+  },
+  "dependencies": {
+    "@console/pluginAPI": "*"
+  }
+}

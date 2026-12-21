@@ -1,0 +1,193 @@
+apiVersion: operators.coreos.com/v1alpha1
+kind: ClusterServiceVersion
+metadata:
+  name: pcap-operator.v0.1.0
+  namespace: pcap-system
+  annotations:
+    alm-examples: |-
+      [
+        {
+          "apiVersion": "network.pcap.io/v1alpha1",
+          "kind": "PacketCapture",
+          "metadata": {
+            "name": "example-node-capture",
+            "namespace": "pcap-system"
+          },
+          "spec": {
+            "target": { "type": "Node", "nodeName": "worker-0" },
+            "duration": "30s",
+            "interfaces": ["any"]
+          }
+        },
+        {
+          "apiVersion": "network.pcap.io/v1alpha1",
+          "kind": "PacketCapture",
+          "metadata": {
+            "name": "example-pod-capture",
+            "namespace": "pcap-system"
+          },
+          "spec": {
+            "target": {
+              "type": "Pod",
+              "pod": { "namespace": "default", "name": "example" }
+            },
+            "duration": "30s"
+          }
+        }
+      ]
+    capabilities: Basic Install
+    categories: Networking,Monitoring
+    containerImage: quay.io/example/pcap-operator:0.1.0
+    description: Packet capture for OpenShift nodes and pods via PacketCapture CRs, dashboard, and Console plugin.
+    operators.operatorframework.io/internal-objects: '[]'
+    repository: https://github.com/example/pcap-operator
+    support: Community
+    createdAt: "2026-12-21T00:00:00Z"
+spec:
+  displayName: Packet Capture Operator
+  description: |
+    The Packet Capture Operator lets cluster administrators capture traffic at
+    **node** or **pod** scope using a PacketCapture custom resource.
+
+    Features:
+    - CR-driven capture pipeline (validate → schedule → capture → upload → ready)
+    - Filenames: `<nodename>_<podname>_<namespace>_<timestamp>_<node|pod>.pcap`
+    - Interface selection (primary and secondary NICs)
+    - Standalone dashboard Route for create/status/download
+    - OpenShift Console plugin registration (Networking)
+
+    Capture methods follow supported OpenShift troubleshooting practices
+    (hostNetwork/tcpdump for nodes; crictl + nsenter for pods).
+  version: 0.1.0
+  maturity: alpha
+  minKubeVersion: 1.25.0
+  keywords:
+    - pcap
+    - tcpdump
+    - networking
+    - troubleshooting
+  links:
+    - name: Documentation
+      url: https://github.com/example/pcap-operator
+  maintainers:
+    - name: Community
+      email: maintainers@example.com
+  provider:
+    name: Community
+  labels:
+    operatorframework.io/arch.amd64: supported
+  installModes:
+    - type: OwnNamespace
+      supported: true
+    - type: SingleNamespace
+      supported: true
+    - type: MultiNamespace
+      supported: false
+    - type: AllNamespaces
+      supported: true
+  customresourcedefinitions:
+    owned:
+      - name: packetcaptures.network.pcap.io
+        version: v1alpha1
+        kind: PacketCapture
+        displayName: Packet Capture
+        description: Request a node-level or pod-level packet capture and download the resulting pcap.
+        resources:
+          - kind: Job
+            version: v1
+          - kind: Pod
+            version: v1
+  install:
+    strategy: deployment
+    spec:
+      clusterPermissions:
+        - serviceAccountName: pcap-operator
+          rules:
+            - apiGroups: ["network.pcap.io"]
+              resources: ["packetcaptures", "packetcaptures/status", "packetcaptures/finalizers"]
+              verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+            - apiGroups: ["batch"]
+              resources: ["jobs"]
+              verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+            - apiGroups: [""]
+              resources: ["pods", "pods/log", "nodes", "namespaces", "persistentvolumeclaims", "services", "configmaps", "events", "secrets"]
+              verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+            - apiGroups: ["route.openshift.io"]
+              resources: ["routes"]
+              verbs: ["get", "list", "watch", "create", "update", "patch"]
+            - apiGroups: ["console.openshift.io"]
+              resources: ["consoleplugins", "consolelinks"]
+              verbs: ["get", "list", "watch", "create", "update", "patch"]
+            - apiGroups: ["operator.openshift.io"]
+              resources: ["consoles"]
+              verbs: ["get", "list", "watch", "patch", "update"]
+            - apiGroups: ["security.openshift.io"]
+              resources: ["securitycontextconstraints"]
+              verbs: ["use", "get", "list", "watch"]
+      permissions:
+        - serviceAccountName: pcap-operator
+          rules:
+            - apiGroups: [""]
+              resources: ["configmaps", "pods", "services", "secrets"]
+              verbs: ["*"]
+            - apiGroups: ["apps"]
+              resources: ["deployments"]
+              verbs: ["*"]
+      deployments:
+        - name: pcap-operator
+          spec:
+            replicas: 1
+            selector:
+              matchLabels:
+                app.kubernetes.io/name: pcap-operator
+            template:
+              metadata:
+                labels:
+                  app.kubernetes.io/name: pcap-operator
+              spec:
+                serviceAccountName: pcap-operator
+                containers:
+                  - name: manager
+                    image: quay.io/example/pcap-operator:0.1.0
+                    imagePullPolicy: Always
+                    args:
+                      - --leader-elect=false
+                      - --api-bind-address=:8443
+                      - --artifacts-dir=/artifacts
+                      - --ui-dir=/ui
+                      - --capture-image=quay.io/example/pcap-capture:0.1.0
+                    env:
+                      - name: POD_NAMESPACE
+                        valueFrom:
+                          fieldRef:
+                            fieldPath: metadata.namespace
+                    ports:
+                      - name: api
+                        containerPort: 8443
+                      - name: health
+                        containerPort: 8081
+                    volumeMounts:
+                      - name: artifacts
+                        mountPath: /artifacts
+                    livenessProbe:
+                      httpGet:
+                        path: /healthz
+                        port: health
+                      initialDelaySeconds: 10
+                    readinessProbe:
+                      httpGet:
+                        path: /readyz
+                        port: health
+                      initialDelaySeconds: 5
+                    resources:
+                      requests:
+                        cpu: 50m
+                        memory: 128Mi
+                      limits:
+                        cpu: "1"
+                        memory: 512Mi
+                volumes:
+                  - name: artifacts
+                    emptyDir:
+                      sizeLimit: 10Gi
+  apiservicedefinitions: {}

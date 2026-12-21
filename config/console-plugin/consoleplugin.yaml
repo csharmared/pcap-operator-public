@@ -1,0 +1,33 @@
+---
+apiVersion: console.openshift.io/v1
+kind: ConsolePlugin
+metadata:
+  name: pcap-console-plugin
+spec:
+  displayName: Packet Capture
+  backend:
+    type: Service
+    service:
+      name: pcap-console-plugin
+      namespace: pcap-system
+      port: 9443
+      basePath: /
+  i18n:
+    loadType: Preload
+---
+# Placeholder Service — wire to the plugin nginx/httpd Deployment after `npm run build`
+apiVersion: v1
+kind: Service
+metadata:
+  name: pcap-console-plugin
+  namespace: pcap-system
+  labels:
+    app.kubernetes.io/name: pcap-console-plugin
+    console.openshift.io/plugin: "true"
+spec:
+  ports:
+    - name: https
+      port: 9443
+      targetPort: 9443
+  selector:
+    app.kubernetes.io/name: pcap-console-plugin

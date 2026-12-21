@@ -1,0 +1,25 @@
+{
+  "name": "pcap-console-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "webpack --mode production",
+    "dev": "webpack serve --mode development"
+  },
+  "dependencies": {
+    "react": "^17.0.2",
+    "react-dom": "^17.0.2",
+    "react-router-dom": "^5.3.4"
+  },
+  "devDependencies": {
+    "@openshift-console/dynamic-plugin-sdk": "^1.0.0",
+    "@openshift-console/dynamic-plugin-sdk-webpack": "^1.0.0",
+    "css-loader": "^6.11.0",
+    "style-loader": "^3.3.4",
+    "ts-loader": "^9.5.1",
+    "typescript": "^5.6.3",
+    "webpack": "^5.96.1",
+    "webpack-cli": "^5.1.4",
+    "webpack-dev-server": "^5.1.0"
+  }
+}

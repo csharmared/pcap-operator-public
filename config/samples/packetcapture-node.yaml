@@ -1,0 +1,13 @@
+---
+apiVersion: network.pcap.io/v1alpha1
+kind: PacketCapture
+metadata:
+  name: sample-node-capture
+  namespace: pcap-system
+spec:
+  target:
+    type: Node
+    nodeName: WORKER_NODE_NAME
+  duration: 30s
+  filter: ""
+  ttlSecondsAfterFinished: 3600

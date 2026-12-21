@@ -1,0 +1,68 @@
+.pcap-console {
+  padding: 1.5rem;
+  font-family: var(--pf-global--FontFamily--sans-serif, "RedHatText", sans-serif);
+}
+.pcap-console__header {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: flex-start;
+  margin-bottom: 1.25rem;
+}
+.pcap-console__header h1 {
+  margin: 0 0 0.35rem;
+}
+.pcap-console__header p {
+  margin: 0;
+  color: var(--pf-global--Color--200, #6a6e73);
+}
+.pcap-console__btn {
+  background: #0066cc;
+  color: #fff;
+  padding: 0.5rem 0.9rem;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.pcap-console__error {
+  background: #faeae8;
+  border: 1px solid #c9190b;
+  color: #a30000;
+  padding: 0.75rem 1rem;
+  margin-bottom: 1rem;
+}
+.pcap-console__stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+.pcap-console__stats > div {
+  border: 1px solid #d2d2d2;
+  padding: 0.75rem 1rem;
+  background: #fff;
+}
+.pcap-console__stats span {
+  display: block;
+  font-size: 0.75rem;
+  color: #6a6e73;
+  text-transform: uppercase;
+}
+.pcap-console__stats strong {
+  font-size: 1.4rem;
+}
+.pcap-console__table {
+  width: 100%;
+  border-collapse: collapse;
+  background: #fff;
+}
+.pcap-console__table th,
+.pcap-console__table td {
+  border-bottom: 1px solid #d2d2d2;
+  text-align: left;
+  padding: 0.65rem 0.75rem;
+}
+.pcap-console__table th {
+  background: #f0f0f0;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+}
