@@ -97,12 +97,12 @@ body {
 
 .layout {
   display: grid;
-  grid-template-columns: minmax(260px, 300px) 1fr;
+  grid-template-columns: minmax(280px, 340px) 1fr;
   gap: 0.75rem;
   padding: 0.65rem 1rem 1rem;
   min-height: 0;
 }
-.form-panel { max-width: 300px; }
+.form-panel { max-width: 340px; }
 .field { display: grid; gap: 0.25rem; }
 .field-label {
   font-size: 0.72rem;
@@ -399,6 +399,46 @@ button.tiny { padding: 0.2rem 0.45rem; font-size: 0.72rem; }
   display: inline-block;
 }
 .status-dot.ok { background: var(--ok); box-shadow: 0 0 8px rgba(94, 194, 122, 0.6); }
+
+.sim-help {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--muted);
+  line-height: 1.35;
+}
+.sim-checklist {
+  display: grid;
+  gap: 0.25rem;
+  max-height: 9rem;
+  overflow: auto;
+  border: 1px solid var(--line);
+  background: var(--bg-0);
+  padding: 0.4rem;
+}
+.sim-check {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--text);
+}
+.sim-check input { margin: 0; }
+.sim-pod-add {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr auto;
+  gap: 0.35rem;
+  align-items: center;
+}
+.batch-pill {
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  color: var(--accent);
+  border: 1px solid rgba(61, 184, 168, 0.4);
+  background: var(--accent-dim);
+  padding: 0.1rem 0.35rem;
+  white-space: nowrap;
+}
 
 @keyframes rise {
   from { opacity: 0; transform: translateY(8px); }

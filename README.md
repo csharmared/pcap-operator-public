@@ -4,6 +4,7 @@ OpenShift operator for **node** and **pod** packet captures driven by a `PacketC
 
 - Filename: `<nodename>_<podname>_<namespace>_<timestamp>_<node|pod>.pcap`
 - Dashboard UI (Route) for create / pipeline status / download
+- **Simultaneous capture** — start pcaps on multiple nodes and/or pods at once
 - Interface picker (primary + secondary NICs)
 - OpenShift **Console plugin** under Networking
 - OLM **ClusterServiceVersion** — appears as **Packet Capture Operator** under Installed Operators

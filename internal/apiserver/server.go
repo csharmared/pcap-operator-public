@@ -176,6 +176,7 @@ func (s *Server) handleCaptures(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Name      string                        `json:"name"`
 			Namespace string                        `json:"namespace"`
+			Labels    map[string]string             `json:"labels,omitempty"`
 			Spec      pcapv1alpha1.PacketCaptureSpec `json:"spec"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -186,12 +187,13 @@ func (s *Server) handleCaptures(w http.ResponseWriter, r *http.Request) {
 			body.Namespace = "pcap-system"
 		}
 		if body.Name == "" {
-			body.Name = fmt.Sprintf("capture-%d", time.Now().Unix())
+			body.Name = fmt.Sprintf("capture-%d", time.Now().UnixNano())
 		}
 		pc := &pcapv1alpha1.PacketCapture{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      body.Name,
 				Namespace: body.Namespace,
+				Labels:    body.Labels,
 			},
 			Spec: body.Spec,
 		}

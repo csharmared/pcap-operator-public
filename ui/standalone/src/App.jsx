@@ -51,6 +51,11 @@ export default function App() {
   const [apiOk, setApiOk] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [mode, setMode] = useState('single') // single | simultaneous
+  const [simNodes, setSimNodes] = useState([]) // selected node names
+  const [simPods, setSimPods] = useState([]) // [{ namespace, name }]
+  const [simPodPick, setSimPodPick] = useState({ namespace: 'default', name: '' })
+  const [simPodsList, setSimPodsList] = useState([])
   const [form, setForm] = useState({
     name: '',
     namespace: DEFAULT_NS,
@@ -62,6 +67,7 @@ export default function App() {
     filter: '',
     interfaces: ['any'],
   })
+
 
   const refresh = useCallback(async () => {
     try {
@@ -100,6 +106,13 @@ export default function App() {
       .then((list) => setPods(Array.isArray(list) ? list : []))
       .catch(() => setPods([]))
   }, [form.targetType, form.podNamespace])
+
+  useEffect(() => {
+    if (mode !== 'simultaneous' || !simPodPick.namespace) return
+    api.listPods(simPodPick.namespace)
+      .then((list) => setSimPodsList(Array.isArray(list) ? list : []))
+      .catch(() => setSimPodsList([]))
+  }, [mode, simPodPick.namespace])
 
   useEffect(() => {
     if (!form.nodeName && nodes.length) {
@@ -173,31 +186,107 @@ export default function App() {
     })
   }
 
+  function buildSpec(targetType, { nodeName, podNamespace, podName }) {
+    const selectedIfaces = (form.interfaces || []).filter((n) => n && n !== 'any')
+    const spec = {
+      target: { type: targetType },
+      duration: form.duration || '30s',
+      filter: form.filter || '',
+      ttlSecondsAfterFinished: 3600,
+    }
+    if (selectedIfaces.length) spec.interfaces = selectedIfaces
+    if (targetType === 'Node') {
+      spec.target.nodeName = nodeName
+    } else {
+      spec.target.pod = { namespace: podNamespace, name: podName }
+    }
+    return spec
+  }
+
   async function onCreate(e) {
     e.preventDefault()
     setBusy(true)
     setError('')
     try {
-      const selectedIfaces = (form.interfaces || []).filter((n) => n && n !== 'any')
-      const spec = {
-        target: { type: form.targetType },
-        duration: form.duration || '30s',
-        filter: form.filter || '',
-        ttlSecondsAfterFinished: 3600,
-      }
-      if (selectedIfaces.length) spec.interfaces = selectedIfaces
-      if (form.targetType === 'Node') {
-        spec.target.nodeName = form.nodeName
-      } else {
-        spec.target.pod = { namespace: form.podNamespace, name: form.podName }
-      }
       const created = await api.createCapture({
         name: form.name || undefined,
         namespace: form.namespace || DEFAULT_NS,
-        spec,
+        spec: buildSpec(form.targetType, form),
       })
       setSelected(created)
       await refresh()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function toggleSimNode(name) {
+    setSimNodes((prev) => (prev.includes(name) ? prev.filter((n) => n !== name) : [...prev, name]))
+  }
+
+  function addSimPod() {
+    if (!simPodPick.name) return
+    const key = `${simPodPick.namespace}/${simPodPick.name}`
+    if (simPods.some((p) => `${p.namespace}/${p.name}` === key)) return
+    setSimPods((prev) => [...prev, { namespace: simPodPick.namespace, name: simPodPick.name }])
+    setSimPodPick((p) => ({ ...p, name: '' }))
+  }
+
+  function removeSimPod(key) {
+    setSimPods((prev) => prev.filter((p) => `${p.namespace}/${p.name}` !== key))
+  }
+
+  async function onStartSimultaneous(e) {
+    e.preventDefault()
+    if (!simNodes.length && !simPods.length) {
+      setError('Add at least one node or pod target for simultaneous capture')
+      return
+    }
+    setBusy(true)
+    setError('')
+    const batch = `sim-${Date.now()}`
+    const ns = form.namespace || DEFAULT_NS
+    const jobs = []
+    for (const nodeName of simNodes) {
+      const short = nodeName.split('.')[0].slice(-12)
+      jobs.push(
+        api.createCapture({
+          name: `sim-node-${short}-${batch.slice(-6)}`.replace(/[^a-z0-9-]/gi, '-').toLowerCase().slice(0, 63),
+          namespace: ns,
+          labels: {
+            'pcap.io/batch': batch,
+            'pcap.io/mode': 'simultaneous',
+            'pcap.io/target': 'node',
+          },
+          spec: buildSpec('Node', { nodeName }),
+        }),
+      )
+    }
+    for (const pod of simPods) {
+      jobs.push(
+        api.createCapture({
+          name: `sim-pod-${pod.name}`.replace(/[^a-z0-9-]/gi, '-').toLowerCase().slice(0, 50) + `-${batch.slice(-6)}`,
+          namespace: ns,
+          labels: {
+            'pcap.io/batch': batch,
+            'pcap.io/mode': 'simultaneous',
+            'pcap.io/target': 'pod',
+          },
+          spec: buildSpec('Pod', { podNamespace: pod.namespace, podName: pod.name }),
+        }),
+      )
+    }
+    try {
+      const results = await Promise.allSettled(jobs)
+      const failed = results.filter((r) => r.status === 'rejected')
+      const ok = results.filter((r) => r.status === 'fulfilled').map((r) => r.value)
+      if (ok.length) setSelected(ok[0])
+      await refresh()
+      if (failed.length) {
+        setError(`Started ${ok.length}/${results.length}; ${failed.length} failed: ${failed[0].reason?.message || failed[0].reason}`)
+      }
     } catch (err) {
       setError(err.message)
     } finally {
@@ -251,8 +340,27 @@ export default function App() {
 
       <main className="layout">
         <aside className="panel form-panel">
-          <div className="panel-header"><h2>New capture</h2></div>
+          <div className="panel-header">
+            <h2>{mode === 'simultaneous' ? 'Simultaneous capture' : 'New capture'}</h2>
+          </div>
           <div className="panel-body">
+            <div className="field">
+              <span className="field-label">Mode</span>
+              <div className="seg">
+                <button type="button" className={mode === 'single' ? 'active' : ''} onClick={() => setMode('single')}>
+                  Single
+                </button>
+                <button
+                  type="button"
+                  className={mode === 'simultaneous' ? 'active' : ''}
+                  onClick={() => setMode('simultaneous')}
+                >
+                  Simultaneous
+                </button>
+              </div>
+            </div>
+
+            {mode === 'single' ? (
             <form className="form-grid" onSubmit={onCreate}>
               <label className="field">
                 <span className="field-label">Name (optional)</span>
@@ -406,6 +514,140 @@ export default function App() {
               </button>
               {error && <div className="error">{error}</div>}
             </form>
+            ) : (
+            <form className="form-grid" onSubmit={onStartSimultaneous}>
+              <p className="sim-help">
+                Start captures on multiple nodes and/or pods at the same time. Each target gets its own
+                PacketCapture CR and Job; results share a batch id in history.
+              </p>
+
+              <label className="field">
+                <span className="field-label">CR namespace</span>
+                <input
+                  className="compact-input"
+                  value={form.namespace}
+                  onChange={(e) => setForm({ ...form, namespace: e.target.value })}
+                />
+              </label>
+
+              <div className="field">
+                <span className="field-label">Nodes ({simNodes.length} selected)</span>
+                <div className="sim-checklist">
+                  {nodes.length === 0 && <span className="muted-sm">No nodes loaded</span>}
+                  {nodes.map((n) => (
+                    <label key={n.name} className="sim-check">
+                      <input
+                        type="checkbox"
+                        checked={simNodes.includes(n.name)}
+                        onChange={() => toggleSimNode(n.name)}
+                      />
+                      <span className="mono">{n.name}</span>
+                      {(n.roles || []).length > 0 && (
+                        <span className="muted-sm">[{n.roles.join(',')}]</span>
+                      )}
+                    </label>
+                  ))}
+                </div>
+                <div className="row-actions" style={{ marginTop: '0.35rem' }}>
+                  <button
+                    type="button"
+                    className="ghost tiny"
+                    onClick={() => setSimNodes(nodes.map((n) => n.name))}
+                  >
+                    All nodes
+                  </button>
+                  <button type="button" className="ghost tiny" onClick={() => setSimNodes([])}>
+                    Clear
+                  </button>
+                </div>
+              </div>
+
+              <div className="field">
+                <span className="field-label">Pods ({simPods.length} added)</span>
+                <div className="sim-pod-add">
+                  <select
+                    className="compact-select"
+                    value={simPodPick.namespace}
+                    onChange={(e) => setSimPodPick({ namespace: e.target.value, name: '' })}
+                  >
+                    {nsOptions.map((ns) => (
+                      <option key={ns} value={ns}>{ns}</option>
+                    ))}
+                  </select>
+                  <select
+                    className="compact-select"
+                    value={simPodPick.name}
+                    onChange={(e) => setSimPodPick({ ...simPodPick, name: e.target.value })}
+                  >
+                    <option value="">Select pod…</option>
+                    {simPodsList.map((p) => (
+                      <option key={p.name} value={p.name}>
+                        {p.name}{p.nodeName ? ` @ ${p.nodeName}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <button type="button" className="ghost tiny" onClick={addSimPod} disabled={!simPodPick.name}>
+                    Add
+                  </button>
+                </div>
+                {simPods.length > 0 && (
+                  <div className="iface-multi" style={{ marginTop: '0.35rem' }}>
+                    {simPods.map((p) => {
+                      const key = `${p.namespace}/${p.name}`
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          className="chip on"
+                          onClick={() => removeSimPod(key)}
+                          title="Remove"
+                        >
+                          {key} ×
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <label className="field">
+                <span className="field-label">Interface (all targets)</span>
+                <input
+                  className="compact-input mono"
+                  value={(form.interfaces || [])[0] || 'any'}
+                  onChange={(e) => setForm({ ...form, interfaces: [e.target.value || 'any'] })}
+                  placeholder="any | ens5 | eth0"
+                />
+              </label>
+
+              <label className="field">
+                <span className="field-label">Duration</span>
+                <input
+                  className="compact-input"
+                  value={form.duration}
+                  onChange={(e) => setForm({ ...form, duration: e.target.value })}
+                  placeholder="30s"
+                />
+              </label>
+
+              <label className="field">
+                <span className="field-label">BPF filter</span>
+                <input
+                  className="compact-input mono"
+                  value={form.filter}
+                  onChange={(e) => setForm({ ...form, filter: e.target.value })}
+                  placeholder="tcp port 443"
+                />
+              </label>
+
+              <button className="primary" type="submit" disabled={busy || (!simNodes.length && !simPods.length)}>
+                {busy
+                  ? 'Starting…'
+                  : `Start ${simNodes.length + simPods.length || ''} simultaneous capture${simNodes.length + simPods.length === 1 ? '' : 's'}`}
+              </button>
+              {error && <div className="error">{error}</div>}
+            </form>
+            )}
           </div>
         </aside>
 
@@ -423,6 +665,7 @@ export default function App() {
                   <thead>
                     <tr>
                       <th>Name</th>
+                      <th>Batch</th>
                       <th>Phase</th>
                       <th>Node</th>
                       <th>Iface</th>
@@ -441,6 +684,7 @@ export default function App() {
                         const ifacesLabel = (c.spec?.interfaces || []).length
                           ? c.spec.interfaces.join(',')
                           : 'any'
+                        const batch = c.metadata?.labels?.['pcap.io/batch'] || ''
                         return (
                           <tr
                             key={`${c.metadata.namespace}/${c.metadata.name}`}
@@ -448,6 +692,13 @@ export default function App() {
                             onClick={() => setSelected(c)}
                           >
                             <td className="mono">{c.metadata.name}</td>
+                            <td>
+                              {batch ? (
+                                <span className="batch-pill" title={batch}>{batch.replace(/^sim-/, '').slice(-8)}</span>
+                              ) : (
+                                <span className="muted-sm">—</span>
+                              )}
+                            </td>
                             <td><span className={phaseClass(c.status?.phase)}>{c.status?.phase || 'Pending'}</span></td>
                             <td className="mono">{c.status?.nodeName || '—'}</td>
                             <td className="mono">{ifacesLabel}</td>
