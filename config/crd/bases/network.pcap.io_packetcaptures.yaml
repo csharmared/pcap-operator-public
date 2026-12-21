@@ -77,6 +77,10 @@ spec:
                 snapLen:
                   type: integer
                   format: int32
+                maxFileBytes:
+                  type: integer
+                  format: int64
+                  description: Stop capture early when pcap file reaches this size.
                 ttlSecondsAfterFinished:
                   type: integer
                   format: int32

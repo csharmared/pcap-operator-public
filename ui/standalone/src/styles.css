@@ -102,7 +102,15 @@ body {
   padding: 0.65rem 1rem 1rem;
   min-height: 0;
 }
-.form-panel { max-width: 340px; }
+.form-panel { max-width: 380px; }
+.mode-field { margin-bottom: .15rem; }
+.mode-seg button { font-size: .78rem; font-weight: 600; padding: .65rem .35rem; }
+.mode-hint {
+  margin: .15rem 0 0;
+  font-size: .72rem;
+  color: var(--muted);
+  line-height: 1.35;
+}
 .field { display: grid; gap: 0.25rem; }
 .field-label {
   font-size: 0.72rem;

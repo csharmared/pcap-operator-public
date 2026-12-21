@@ -38,6 +38,7 @@ type JobOptions struct {
 	Interfaces     []string
 	PacketCount    *int32
 	SnapLen        int32
+	MaxFileBytes   int64
 	TargetType     pcapv1alpha1.TargetType
 	PodNamespace   string
 	PodName        string
@@ -76,6 +77,9 @@ func NewCaptureJob(pc *pcapv1alpha1.PacketCapture, opt JobOptions) *batchv1.Job 
 	}
 	if opt.PacketCount != nil {
 		env = append(env, corev1.EnvVar{Name: "PCAP_PACKET_COUNT", Value: strconv.Itoa(int(*opt.PacketCount))})
+	}
+	if opt.MaxFileBytes > 0 {
+		env = append(env, corev1.EnvVar{Name: "PCAP_MAX_BYTES", Value: strconv.FormatInt(opt.MaxFileBytes, 10)})
 	}
 	if opt.TargetType == pcapv1alpha1.TargetTypePod {
 		env = append(env,

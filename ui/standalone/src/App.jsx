@@ -64,8 +64,8 @@ export default function App() {
   const [apiOk, setApiOk] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [mode, setMode] = useState('single') // single | simultaneous | rolling
-  const [targets, setTargets] = useState([newTarget('Node')])
+  const [mode, setMode] = useState('simultaneous') // single | simultaneous | rolling
+  const [targets, setTargets] = useState([newTarget('Node'), newTarget('Node')])
   const [targetPods, setTargetPods] = useState({}) // id -> pod list
   const [batchSession, setBatchSession] = useState(null)
   const [form, setForm] = useState({
@@ -81,6 +81,7 @@ export default function App() {
     matchIPs: '',
     maxRounds: '5',
     minBytes: '64',
+    maxBytes: '',
   })
 
   const refresh = useCallback(async () => {
@@ -344,6 +345,7 @@ export default function App() {
         matchIPs,
         maxRounds: parseInt(form.maxRounds, 10) || 5,
         minBytes: parseInt(form.minBytes, 10) || 64,
+        maxBytes: parseInt(form.maxBytes, 10) || 0,
         targets: buildBatchTargets(),
       })
       setBatchSession(sess)
@@ -405,13 +407,24 @@ export default function App() {
         <aside className="panel form-panel">
           <div className="panel-header"><h2>{modeTitle}</h2></div>
           <div className="panel-body">
-            <div className="field">
-              <span className="field-label">Mode</span>
-              <div className="seg seg-3">
-                <button type="button" className={mode === 'single' ? 'active' : ''} onClick={() => setMode('single')}>Single</button>
-                <button type="button" className={mode === 'simultaneous' ? 'active' : ''} onClick={() => setMode('simultaneous')}>Simultaneous</button>
-                <button type="button" className={mode === 'rolling' ? 'active' : ''} onClick={() => setMode('rolling')}>Rolling</button>
+            <div className="field mode-field">
+              <span className="field-label">Capture mode</span>
+              <div className="seg seg-3 mode-seg">
+                <button type="button" className={mode === 'single' ? 'active' : ''} onClick={() => setMode('single')}>
+                  Single
+                </button>
+                <button type="button" className={mode === 'simultaneous' ? 'active' : ''} onClick={() => setMode('simultaneous')}>
+                  Simultaneous
+                </button>
+                <button type="button" className={mode === 'rolling' ? 'active' : ''} onClick={() => setMode('rolling')}>
+                  Rolling
+                </button>
               </div>
+              <p className="mode-hint">
+                {mode === 'single' && 'One node or pod. Switch to Simultaneous to capture many places at once (each with its own interface).'}
+                {mode === 'simultaneous' && 'Add multiple nodes/pods below. Pick a different interface per target, then start — all run together.'}
+                {mode === 'rolling' && 'Same multi-target layout as Simultaneous, plus match-IP analysis: timed rounds prune empty pcaps until traffic matches or max rounds.'}
+              </p>
             </div>
 
             {mode === 'single' ? (
@@ -585,7 +598,7 @@ export default function App() {
                         placeholder="10.0.1.5, 192.168.1.10"
                         required
                       />
-                      <span className="iface-note">Round succeeds when any pcap contains these IPs; otherwise prune and retry.</span>
+                      <span className="iface-note">After each round, pcaps are analyzed. If any contain these IPs (and meet min size), all captures stop successfully. Otherwise older pcaps are deleted and a new round starts.</span>
                     </label>
                     <label className="field">
                       <span className="field-label">Max rounds</span>
@@ -594,6 +607,11 @@ export default function App() {
                     <label className="field">
                       <span className="field-label">Min meaningful size (bytes)</span>
                       <input className="compact-input" value={form.minBytes} onChange={(e) => setForm({ ...form, minBytes: e.target.value })} placeholder="64" />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">Max pcap size per target (bytes, optional)</span>
+                      <input className="compact-input" value={form.maxBytes} onChange={(e) => setForm({ ...form, maxBytes: e.target.value })} placeholder="e.g. 10485760" />
+                      <span className="iface-note">Stops that target early when the file reaches this size (time limit still applies).</span>
                     </label>
                   </>
                 )}

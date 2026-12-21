@@ -59,6 +59,11 @@ type PacketCaptureSpec struct {
 	// +optional
 	SnapLen *int32 `json:"snapLen,omitempty"`
 
+	// MaxFileBytes stops the capture early when the pcap file reaches this size.
+	// Combined with Duration (whichever comes first).
+	// +optional
+	MaxFileBytes *int64 `json:"maxFileBytes,omitempty"`
+
 	// TTLSecondsAfterFinished cleans up Job/artifacts after success. Default 3600.
 	// +optional
 	TTLSecondsAfterFinished *int32 `json:"ttlSecondsAfterFinished,omitempty"`

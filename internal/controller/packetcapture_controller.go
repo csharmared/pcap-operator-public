@@ -197,6 +197,9 @@ func (r *PacketCaptureReconciler) ensureJob(ctx context.Context, pc *pcapv1alpha
 		TargetType:   pc.Spec.Target.Type,
 		UploadURL:    "http://pcap-operator.pcap-system.svc/api/v1/upload",
 	}
+	if pc.Spec.MaxFileBytes != nil && *pc.Spec.MaxFileBytes > 0 {
+		opt.MaxFileBytes = *pc.Spec.MaxFileBytes
+	}
 	if pc.Spec.Target.Type == pcapv1alpha1.TargetTypePod && pc.Spec.Target.Pod != nil {
 		opt.PodNamespace = pc.Spec.Target.Pod.Namespace
 		opt.PodName = pc.Spec.Target.Pod.Name

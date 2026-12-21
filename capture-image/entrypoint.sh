@@ -91,6 +91,7 @@ FILTER="${PCAP_FILTER:-}"
 IFACES="${PCAP_IFACES:-}"
 SNAPLEN="${PCAP_SNAPLEN:-65535}"
 PACKET_COUNT="${PCAP_PACKET_COUNT:-}"
+MAX_BYTES="${PCAP_MAX_BYTES:-}"
 OUT="${ARTIFACTS_DIR}/${FILENAME}"
 
 mkdir -p "${ARTIFACTS_DIR}"
@@ -101,6 +102,7 @@ echo "    target=${TARGET_TYPE}"
 echo "    duration=${DURATION}"
 echo "    filter=${FILTER:-<none>}"
 echo "    ifaces=${IFACES:-any}"
+echo "    max_bytes=${MAX_BYTES:-<none>}"
 echo "    out=${OUT}"
 echo "    host_root=${HOST_ROOT}"
 
@@ -152,11 +154,33 @@ else
   ip -br a 2>/dev/null || true
 fi
 
+WATCHER_PID=""
+if [[ -n "${MAX_BYTES}" && "${MAX_BYTES}" =~ ^[0-9]+$ && "${MAX_BYTES}" -gt 0 ]]; then
+  (
+    while true; do
+      sleep 1
+      [[ -f "${OUT}" ]] || continue
+      SIZE_NOW="$(stat -c%s "${OUT}" 2>/dev/null || echo 0)"
+      if [[ "${SIZE_NOW}" -ge "${MAX_BYTES}" ]]; then
+        echo "==> Max file size ${MAX_BYTES} reached (${SIZE_NOW}); stopping tcpdump" >&2
+        pkill -INT -f "tcpdump .* -w ${OUT}" 2>/dev/null || true
+        exit 0
+      fi
+    done
+  ) &
+  WATCHER_PID=$!
+fi
+
 set +e
 "${NS_ARGS[@]}" timeout --signal=INT --kill-after=10s "${SECS}s" \
   tcpdump -nn -s "${SNAPLEN}" -U -w "${OUT}" "${IFACE_ARGS[@]}" "${COUNT_ARGS[@]}" "${FILTER_ARGS[@]}"
 RC=$?
 set -e
+
+if [[ -n "${WATCHER_PID}" ]]; then
+  kill "${WATCHER_PID}" 2>/dev/null || true
+  wait "${WATCHER_PID}" 2>/dev/null || true
+fi
 
 if [[ ${RC} -eq 124 || ${RC} -eq 0 ]]; then
   RC=0

@@ -323,8 +323,8 @@ func (s *Server) createRoundCaptures(ctx context.Context, batchID string, round 
 			spec.Interfaces = ifaces
 		}
 		if req.MaxBytes > 0 {
-			// Approximate via snaplen-agnostic env handled by Job; store as annotation-driven later.
-			// PacketCount left unset; MaxBytes passed via label for job builder if extended.
+			mb := req.MaxBytes
+			spec.MaxFileBytes = &mb
 		}
 		switch t.Type {
 		case "Node":

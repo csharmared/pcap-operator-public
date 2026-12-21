@@ -84,6 +84,11 @@ func (in *PacketCaptureSpec) DeepCopyInto(out *PacketCaptureSpec) {
 		*out = new(int32)
 		**out = **in
 	}
+	if in.MaxFileBytes != nil {
+		in, out := &in.MaxFileBytes, &out.MaxFileBytes
+		*out = new(int64)
+		**out = **in
+	}
 	if in.TTLSecondsAfterFinished != nil {
 		in, out := &in.TTLSecondsAfterFinished, &out.TTLSecondsAfterFinished
 		*out = new(int32)
