@@ -87,15 +87,17 @@ For **internal Red Hat / RHOCP** catalogues the usual path is:
 4. Clusters get a **CatalogSource** pointing at that index (or inherit it from the managed marketplace).  
 5. Admins install via **OperatorHub → Packet Capture Operator → Install**, which creates the Subscription automatically.
 
-For **community / OperatorHub.io**-style publication, follow the upstream Operator Framework contribution guide using package `pcap-operator` and channel `alpha`, then graduate channels (`stable`) as the CSV matures.
+For **default cluster OperatorHub (Community Operators)** see **[docs/OPERATORHUB.md](OPERATORHUB.md)** — that is the path for any cluster to install from the software catalogue without a custom CatalogSource.
 
 Recommended CSV polish before catalogue review:
 
 - Replace `quay.io/example/...` placeholders with real production pullspecs  
-- Fill `spec.icon`, maintainers, and support contacts  
-- Add `spec.relatedImages` for disconnected mirroring  
+- `spec.icon` is set (Community packet-capture tile — no Red Hat marks)  
+- Maintainers / support contacts for the catalogue listing  
+- `spec.relatedImages` for disconnected mirroring  
 - Keep SCC (`pcap-capture`) **out of the OLM bundle** (OLM InstallPlans mark `SecurityContextConstraints` as `UnsupportedResource`). Apply it with `hack/install.sh` / `config/scc/` and call privileged capture out in the catalogue listing  
 - Run `operator-sdk bundle validate` and scorecard where required by your catalogue gate  
+- **0.1.0 is the first release**; subsequent catalogue updates use `0.2.0+`
 
 ## Uninstall (Subscription path)
 

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Packet Capture Operator">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0F766E"/>
+      <stop offset="100%" stop-color="#115E59"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="96" fill="url(#bg)"/>
+  <!-- packet hexagon -->
+  <path d="M118 210 L168 182 L218 210 L218 266 L168 294 L118 266 Z" fill="none" stroke="#F8FAFC" stroke-width="18" stroke-linejoin="round"/>
+  <circle cx="168" cy="238" r="14" fill="#F8FAFC"/>
+  <!-- link -->
+  <path d="M230 238 H292" fill="none" stroke="#F8FAFC" stroke-width="18" stroke-linecap="round"/>
+  <!-- capture rings + pulse -->
+  <circle cx="360" cy="238" r="78" fill="none" stroke="#F8FAFC" stroke-width="18"/>
+  <circle cx="360" cy="238" r="46" fill="none" stroke="#99F6E4" stroke-width="14"/>
+  <circle cx="360" cy="238" r="16" fill="#F8FAFC"/>
+  <path d="M292 340 C320 312, 400 312, 428 340" fill="none" stroke="#99F6E4" stroke-width="16" stroke-linecap="round"/>
+</svg>

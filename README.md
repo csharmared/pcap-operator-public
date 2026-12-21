@@ -2,6 +2,8 @@
 
 OpenShift operator for **node** and **pod** packet captures driven by a `PacketCapture` custom resource.
 
+**First release: `0.1.0`.** Later work targets `0.2.0+` (see `CHANGELOG.md`). OperatorHub tile icon lives in `assets/` / CSV `spec.icon` (Community branding only — no Red Hat marks).
+
 - Filename: `<nodename>_<podname>_<namespace>_<timestamp>_<node|pod>.pcap`
 - Dashboard UI (Route) for create / pipeline status / download
 - **Simultaneous capture** — multiple nodes/pods, each with its own interface
@@ -43,7 +45,7 @@ oc -n pcap-system get route pcap-dashboard
 
 In the OpenShift console: **Ecosystem → Installed Operators → Packet Capture Operator → Subscription**.
 
-Catalogue / RHOCP publishing: **[docs/CATALOG.md](docs/CATALOG.md)**
+Catalogue / OperatorHub: **[docs/OPERATORHUB.md](docs/OPERATORHUB.md)** · RHOCP notes: **[docs/CATALOG.md](docs/CATALOG.md)**
 
 ## Capture approach
 
