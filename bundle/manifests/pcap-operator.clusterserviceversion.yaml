@@ -40,7 +40,7 @@ metadata:
     containerImage: quay.io/example/pcap-operator:0.1.0
     description: Packet capture for OpenShift nodes and pods via PacketCapture CRs, dashboard, and Console plugin.
     operators.operatorframework.io/internal-objects: '[]'
-    repository: https://github.com/csharmared/pcap-operator
+    repository: https://github.com/csharmared/pcap-operator-public
     support: Community
     createdAt: "2026-12-21T00:00:00Z"
 spec:
@@ -58,6 +58,8 @@ spec:
 
     Capture methods follow supported OpenShift troubleshooting practices
     (hostNetwork/tcpdump for nodes; crictl + nsenter for pods).
+
+    Install from a bastion with oc login: `./hack/install.sh`
   version: 0.1.0
   maturity: alpha
   minKubeVersion: 1.25.0
@@ -68,12 +70,13 @@ spec:
     - troubleshooting
   links:
     - name: Documentation
-      url: https://github.com/csharmared/pcap-operator
+      url: https://github.com/csharmared/pcap-operator-public
   maintainers:
     - name: Community
       email: maintainers@example.com
   provider:
     name: Community
+
   labels:
     operatorframework.io/arch.amd64: supported
   installModes:
@@ -84,7 +87,7 @@ spec:
     - type: MultiNamespace
       supported: false
     - type: AllNamespaces
-      supported: true
+      supported: false
   customresourcedefinitions:
     owned:
       - name: packetcaptures.network.pcap.io
@@ -93,46 +96,18 @@ spec:
         displayName: Packet Capture
         description: Request a node-level or pod-level packet capture and download the resulting pcap.
         resources:
-          - kind: Job
+          - name: jobs
+            kind: Job
             version: v1
-          - kind: Pod
+          - name: pods
+            kind: Pod
             version: v1
+
   install:
     strategy: deployment
     spec:
-      clusterPermissions:
-        - serviceAccountName: pcap-operator
-          rules:
-            - apiGroups: ["network.pcap.io"]
-              resources: ["packetcaptures", "packetcaptures/status", "packetcaptures/finalizers"]
-              verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-            - apiGroups: ["batch"]
-              resources: ["jobs"]
-              verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-            - apiGroups: [""]
-              resources: ["pods", "pods/log", "nodes", "namespaces", "persistentvolumeclaims", "services", "configmaps", "events", "secrets"]
-              verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-            - apiGroups: ["route.openshift.io"]
-              resources: ["routes"]
-              verbs: ["get", "list", "watch", "create", "update", "patch"]
-            - apiGroups: ["console.openshift.io"]
-              resources: ["consoleplugins", "consolelinks"]
-              verbs: ["get", "list", "watch", "create", "update", "patch"]
-            - apiGroups: ["operator.openshift.io"]
-              resources: ["consoles"]
-              verbs: ["get", "list", "watch", "patch", "update"]
-            - apiGroups: ["security.openshift.io"]
-              resources: ["securitycontextconstraints"]
-              verbs: ["use", "get", "list", "watch"]
-      permissions:
-        - serviceAccountName: pcap-operator
-          rules:
-            - apiGroups: [""]
-              resources: ["configmaps", "pods", "services", "secrets"]
-              verbs: ["*"]
-            - apiGroups: ["apps"]
-              resources: ["deployments"]
-              verbs: ["*"]
+      # RBAC/SCC are applied from config/rbac + config/scc by hack/install.sh
+      # (avoids OLM ServiceAccount races when AllNamespaces CSVs are copied into the NS).
       deployments:
         - name: pcap-operator
           spec:

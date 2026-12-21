@@ -2,13 +2,43 @@
 
 OpenShift operator for **node** and **pod** packet captures driven by a `PacketCapture` custom resource.
 
-- Filename format: `<nodename>_<podname>_<namespace>_<timestamp>_<node|pod>.pcap`
+- Filename: `<nodename>_<podname>_<namespace>_<timestamp>_<node|pod>.pcap`
 - Dashboard UI (Route) for create / pipeline status / download
 - Interface picker (primary + secondary NICs)
-- OpenShift **Console plugin** + Networking **ConsoleLink** on install
-- OLM **bundle** layout for catalog / OperatorHub-style install (RFE-ready)
+- OpenShift **Console plugin** under Networking
+- OLM **ClusterServiceVersion** — appears as **Packet Capture Operator** under Installed Operators
 
-Compatible with **OpenShift 4.12+**, structured for forward compatibility with OCP 5.
+Compatible with **OpenShift 4.12+** (forward-compatible toward OCP 5).
+
+## Quick install (bastion)
+
+On any host with `oc` logged in as `cluster-admin` (typically the bastion):
+
+```bash
+git clone https://github.com/csharmared/pcap-operator-public.git
+cd pcap-operator-public
+./hack/install.sh
+```
+
+The script:
+
+1. Creates namespace `pcap-system`
+2. Builds operator, capture, and console-plugin images **in-cluster** (OpenShift Binary Builds — no external registry required)
+3. Installs the CRD, SCC, and OLM CSV (**Packet Capture Operator**)
+4. Enables the Console plugin and dashboard Route
+
+Verify:
+
+```bash
+oc -n pcap-system get csv
+# NAME                    DISPLAY                   PHASE
+# pcap-operator.v0.1.0    Packet Capture Operator   Succeeded
+
+oc get crd packetcaptures.network.pcap.io
+oc -n pcap-system get route pcap-dashboard
+```
+
+In the OpenShift console: **Ecosystem → Installed Operators → Packet Capture Operator**.
 
 ## Capture approach
 
@@ -16,38 +46,6 @@ Compatible with **OpenShift 4.12+**, structured for forward compatibility with O
 |--------|--------|
 | Pod | Host mount + `crictl inspectp` + `nsenter --net` + `tcpdump` |
 | Node | Privileged `hostNetwork` Job running `tcpdump` |
-
-## Quick start
-
-```bash
-# Build & push (set your registry)
-export VERSION=0.1.0 REGISTRY=quay.io/<your-org>
-make docker-build docker-push \
-  IMG_OPERATOR=$REGISTRY/pcap-operator:$VERSION \
-  IMG_CAPTURE=$REGISTRY/pcap-capture:$VERSION
-
-# Install on a cluster where you are already logged in with oc
-export IMG_OPERATOR=$REGISTRY/pcap-operator:$VERSION
-export IMG_CAPTURE=$REGISTRY/pcap-capture:$VERSION
-./hack/install.sh
-```
-
-Full install, OLM bundle, and uninstall steps: **[docs/INSTALL.md](docs/INSTALL.md)**
-
-## Repository layout
-
-```
-api/                 PacketCapture CRD types
-cmd/                 Operator entrypoint
-internal/            Controllers, capture Jobs, dashboard API
-capture-image/       tcpdump Job image
-ui/standalone/       Dashboard
-ui/console-plugin/   Console dynamic plugin sources
-config/              CRD, RBAC, SCC, Deployment, Route, ConsolePlugin
-bundle/              OLM bundle manifests + metadata
-hack/                install / lab helpers
-docs/                Install guide
-```
 
 ## Example CR
 
@@ -65,6 +63,35 @@ spec:
   duration: 30s
 ```
 
+## Repository layout
+
+```
+api/                 PacketCapture CRD types
+cmd/                 Operator entrypoint
+internal/            Controllers, capture Jobs, dashboard API
+capture-image/       tcpdump Job image
+ui/standalone/       Dashboard
+ui/console-plugin/   Console dynamic plugin
+config/              CRD, RBAC, SCC, Route, ConsolePlugin, OLM, Builds
+bundle/              OLM bundle manifests + metadata
+hack/install.sh      One-shot bastion install
+docs/INSTALL.md      Extra options (pre-built images, uninstall)
+```
+
+## Optional: pre-built images
+
+If you already pushed images to a registry the cluster can pull:
+
+```bash
+export SKIP_BUILD=1
+export IMG_OPERATOR=quay.io/<org>/pcap-operator:0.1.0
+export IMG_CAPTURE=quay.io/<org>/pcap-capture:0.1.0
+export IMG_CONSOLE_PLUGIN=quay.io/<org>/pcap-console-plugin:0.1.0
+./hack/install.sh
+```
+
+Full details: **[docs/INSTALL.md](docs/INSTALL.md)**
+
 ## Development
 
 ```bash
@@ -75,5 +102,4 @@ go build -o bin/manager ./cmd
 
 ## Security notes
 
-- Capture Jobs require a dedicated SCC / privileged SA (shipped as `pcap-capture`).
-- Do not commit kubeconfigs, tokens, or customer cluster hostnames to this repository.
+- Capture Jobs use a dedicated SCC / privileged ServiceAccount (`pcap-capture`), shipped with the install.

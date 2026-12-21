@@ -1,0 +1,74 @@
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: pcap-operator
+  namespace: pcap-system
+---
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: pcap-capture
+  namespace: pcap-system
+---
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: pcap-console-plugin
+  namespace: pcap-system
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: pcap-operator
+  namespace: pcap-system
+spec:
+  source:
+    type: Binary
+    binary: {}
+  strategy:
+    type: Docker
+    dockerStrategy:
+      dockerfilePath: Dockerfile
+  output:
+    to:
+      kind: ImageStreamTag
+      name: pcap-operator:latest
+  triggers: []
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: pcap-capture
+  namespace: pcap-system
+spec:
+  source:
+    type: Binary
+    binary: {}
+  strategy:
+    type: Docker
+    dockerStrategy:
+      dockerfilePath: Dockerfile
+  output:
+    to:
+      kind: ImageStreamTag
+      name: pcap-capture:latest
+  triggers: []
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: pcap-console-plugin
+  namespace: pcap-system
+spec:
+  source:
+    type: Binary
+    binary: {}
+  strategy:
+    type: Docker
+    dockerStrategy:
+      dockerfilePath: Dockerfile
+  output:
+    to:
+      kind: ImageStreamTag
+      name: pcap-console-plugin:latest
+  triggers: []

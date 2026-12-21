@@ -26,10 +26,11 @@ ui:
 console-plugin:
 	cd ui/console-plugin && npm ci && npm run build
 
-docker-build: ui console-plugin
+docker-build:
 	podman build -t $(IMG_OPERATOR) -f Dockerfile .
 	podman build -t $(IMG_CAPTURE) -f capture-image/Dockerfile capture-image
 	podman build -t $(IMG_CONSOLE_PLUGIN) -f ui/console-plugin/Dockerfile ui/console-plugin
+
 
 docker-push:
 	podman push $(IMG_OPERATOR)

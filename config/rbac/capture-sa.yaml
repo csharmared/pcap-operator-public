@@ -1,0 +1,28 @@
+# Capture Job ServiceAccount + RBAC (operator SA/RBAC comes from the OLM CSV).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: pcap-capture
+  namespace: pcap-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: pcap-capture
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: pcap-capture
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: pcap-capture
+subjects:
+  - kind: ServiceAccount
+    name: pcap-capture
+    namespace: pcap-system
