@@ -189,6 +189,7 @@ input:focus, select:focus, textarea:focus {
   grid-template-columns: 1fr 1fr;
   gap: 0.35rem;
 }
+.seg-3 { grid-template-columns: 1fr 1fr 1fr; }
 .seg button {
   background: var(--bg-0);
   border: 1px solid var(--line);
@@ -438,6 +439,44 @@ button.tiny { padding: 0.2rem 0.45rem; font-size: 0.72rem; }
   background: var(--accent-dim);
   padding: 0.1rem 0.35rem;
   white-space: nowrap;
+}
+.target-list {
+  display: grid;
+  gap: 0.55rem;
+  max-height: 22rem;
+  overflow: auto;
+}
+.target-card {
+  border: 1px solid var(--line);
+  background: var(--bg-0);
+  padding: 0.5rem;
+  display: grid;
+  gap: 0.4rem;
+}
+.target-card__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.78rem;
+}
+.batch-status {
+  border: 1px solid var(--line);
+  background: var(--bg-0);
+  padding: 0.5rem;
+  display: grid;
+  gap: 0.3rem;
+  font-size: 0.75rem;
+}
+.batch-status span {
+  display: block;
+  color: var(--muted);
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.batch-status strong {
+  font-weight: 500;
+  word-break: break-all;
 }
 
 @keyframes rise {

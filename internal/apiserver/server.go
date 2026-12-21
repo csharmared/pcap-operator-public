@@ -32,10 +32,15 @@ type Server struct {
 	Addr              string
 	CaptureImage      string
 	OperatorNamespace string
+
+	batches *batchStore
 }
 
 // Start implements manager.Runnable.
 func (s *Server) Start(ctx context.Context) error {
+	if s.batches == nil {
+		s.batches = newBatchStore()
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/health", s.handleHealth)
 	mux.HandleFunc("/api/v1/nodes", s.handleNodes)
@@ -44,6 +49,8 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.HandleFunc("/api/v1/namespaces/", s.handleNamespaceSub)
 	mux.HandleFunc("/api/v1/captures", s.handleCaptures)
 	mux.HandleFunc("/api/v1/captures/", s.handleCaptureSub)
+	mux.HandleFunc("/api/v1/batches", s.handleBatches)
+	mux.HandleFunc("/api/v1/batches/", s.handleBatchSub)
 	mux.HandleFunc("/api/v1/upload/", s.handleUpload)
 
 	if s.UIDir != "" {

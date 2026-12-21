@@ -30,4 +30,8 @@ export const api = {
   listPodInterfaces: (ns, pod) =>
     req(`/api/v1/namespaces/${encodeURIComponent(ns)}/pods/${encodeURIComponent(pod)}/interfaces`),
   downloadURL: (ns, name) => `/api/v1/captures/${ns}/${name}/download`,
+  startBatch: (body) =>
+    req('/api/v1/batches', { method: 'POST', body: JSON.stringify(body) }),
+  getBatch: (id) => req(`/api/v1/batches/${encodeURIComponent(id)}`),
+  listBatches: () => req('/api/v1/batches'),
 }

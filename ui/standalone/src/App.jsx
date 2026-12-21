@@ -7,13 +7,26 @@ function phaseClass(phase) {
   return `badge ${phase || 'Pending'}`
 }
 
-/** Prefer primary/secondary NICs; hide noisy veth/hash names unless showAll. */
 function isPrimaryIface(name) {
   if (!name) return false
   if (name === 'any' || name === 'lo') return true
   if (/^(eth|ens|enp|eno|bond|br-ex|vlan|macvlan|ipvlan|net\d)/i.test(name)) return true
   if (name === 'ovn-k8s-mp0') return true
   return false
+}
+
+function newTarget(type = 'Node') {
+  return {
+    id: `t-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    type,
+    nodeName: '',
+    podNamespace: 'default',
+    podName: '',
+    iface: 'any',
+    ifaceOptions: [{ name: 'any', state: 'pseudo', addresses: [] }],
+    ifaceLoading: false,
+    ifaceError: '',
+  }
 }
 
 function CompactSelect({ label, value, onChange, options, placeholder, required, disabled }) {
@@ -51,11 +64,10 @@ export default function App() {
   const [apiOk, setApiOk] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [mode, setMode] = useState('single') // single | simultaneous
-  const [simNodes, setSimNodes] = useState([]) // selected node names
-  const [simPods, setSimPods] = useState([]) // [{ namespace, name }]
-  const [simPodPick, setSimPodPick] = useState({ namespace: 'default', name: '' })
-  const [simPodsList, setSimPodsList] = useState([])
+  const [mode, setMode] = useState('single') // single | simultaneous | rolling
+  const [targets, setTargets] = useState([newTarget('Node')])
+  const [targetPods, setTargetPods] = useState({}) // id -> pod list
+  const [batchSession, setBatchSession] = useState(null)
   const [form, setForm] = useState({
     name: '',
     namespace: DEFAULT_NS,
@@ -66,8 +78,10 @@ export default function App() {
     duration: '30s',
     filter: '',
     interfaces: ['any'],
+    matchIPs: '',
+    maxRounds: '5',
+    minBytes: '64',
   })
-
 
   const refresh = useCallback(async () => {
     try {
@@ -88,11 +102,17 @@ export default function App() {
         )
         if (fresh) setSelected(fresh)
       }
+      if (batchSession?.id && batchSession.phase === 'Running') {
+        try {
+          const sess = await api.getBatch(batchSession.id)
+          setBatchSession(sess)
+        } catch { /* ignore */ }
+      }
     } catch (e) {
       setApiOk(false)
       setError(e.message)
     }
-  }, [selected])
+  }, [selected, batchSession])
 
   useEffect(() => {
     refresh()
@@ -108,18 +128,18 @@ export default function App() {
   }, [form.targetType, form.podNamespace])
 
   useEffect(() => {
-    if (mode !== 'simultaneous' || !simPodPick.namespace) return
-    api.listPods(simPodPick.namespace)
-      .then((list) => setSimPodsList(Array.isArray(list) ? list : []))
-      .catch(() => setSimPodsList([]))
-  }, [mode, simPodPick.namespace])
-
-  useEffect(() => {
     if (!form.nodeName && nodes.length) {
       const worker = nodes.find((n) => (n.roles || []).includes('worker')) || nodes[0]
       setForm((f) => ({ ...f, nodeName: worker.name }))
     }
   }, [nodes, form.nodeName])
+
+  // Seed default node names on targets when nodes load
+  useEffect(() => {
+    if (!nodes.length) return
+    const worker = nodes.find((n) => (n.roles || []).includes('worker')) || nodes[0]
+    setTargets((prev) => prev.map((t) => (t.type === 'Node' && !t.nodeName ? { ...t, nodeName: worker.name } : t)))
+  }, [nodes])
 
   const loadInterfaces = useCallback(async () => {
     setIfaceError('')
@@ -160,6 +180,51 @@ export default function App() {
     }
   }, [form.targetType, form.podName]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  async function loadTargetIfaces(target) {
+    setTargets((prev) => prev.map((t) => (t.id === target.id ? { ...t, ifaceLoading: true, ifaceError: '' } : t)))
+    try {
+      let data
+      if (target.type === 'Node') {
+        if (!target.nodeName) throw new Error('Select a node')
+        data = await api.listNodeInterfaces(target.nodeName)
+      } else {
+        if (!target.podName) throw new Error('Select a pod')
+        data = await api.listPodInterfaces(target.podNamespace, target.podName)
+      }
+      const list = Array.isArray(data?.interfaces) ? data.interfaces : [{ name: 'any', state: 'pseudo', addresses: [] }]
+      setTargets((prev) => prev.map((t) => {
+        if (t.id !== target.id) return t
+        const names = new Set(list.map((i) => i.name))
+        const iface = names.has(t.iface) ? t.iface : 'any'
+        return { ...t, ifaceOptions: list, iface, ifaceLoading: false }
+      }))
+    } catch (e) {
+      setTargets((prev) => prev.map((t) => (
+        t.id === target.id
+          ? { ...t, ifaceLoading: false, ifaceError: e.message, ifaceOptions: [{ name: 'any', state: 'pseudo', addresses: [] }], iface: 'any' }
+          : t
+      )))
+    }
+  }
+
+  useEffect(() => {
+    targets.forEach((t) => {
+      if (t.type === 'Node' && t.nodeName) loadTargetIfaces(t)
+      if (t.type === 'Pod' && t.podName) loadTargetIfaces(t)
+    })
+    // intentionally only when identity of targets change
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [targets.map((t) => `${t.id}:${t.type}:${t.nodeName}:${t.podNamespace}:${t.podName}`).join('|')])
+
+  useEffect(() => {
+    targets.filter((t) => t.type === 'Pod').forEach((t) => {
+      if (!t.podNamespace) return
+      api.listPods(t.podNamespace)
+        .then((list) => setTargetPods((prev) => ({ ...prev, [t.id]: Array.isArray(list) ? list : [] })))
+        .catch(() => setTargetPods((prev) => ({ ...prev, [t.id]: [] })))
+    })
+  }, [targets.map((t) => `${t.id}:${t.podNamespace}:${t.type}`).join('|')]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const visibleIfaces = useMemo(() => {
     if (showAllIfaces) return ifaces
     const primary = ifaces.filter((i) => isPrimaryIface(i.name))
@@ -186,8 +251,8 @@ export default function App() {
     })
   }
 
-  function buildSpec(targetType, { nodeName, podNamespace, podName }) {
-    const selectedIfaces = (form.interfaces || []).filter((n) => n && n !== 'any')
+  function buildSpec(targetType, { nodeName, podNamespace, podName, interfaces }) {
+    const selectedIfaces = (interfaces || []).filter((n) => n && n !== 'any')
     const spec = {
       target: { type: targetType },
       duration: form.duration || '30s',
@@ -195,11 +260,8 @@ export default function App() {
       ttlSecondsAfterFinished: 3600,
     }
     if (selectedIfaces.length) spec.interfaces = selectedIfaces
-    if (targetType === 'Node') {
-      spec.target.nodeName = nodeName
-    } else {
-      spec.target.pod = { namespace: podNamespace, name: podName }
-    }
+    if (targetType === 'Node') spec.target.nodeName = nodeName
+    else spec.target.pod = { namespace: podNamespace, name: podName }
     return spec
   }
 
@@ -222,71 +284,70 @@ export default function App() {
     }
   }
 
-  function toggleSimNode(name) {
-    setSimNodes((prev) => (prev.includes(name) ? prev.filter((n) => n !== name) : [...prev, name]))
+  function updateTarget(id, patch) {
+    setTargets((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)))
   }
 
-  function addSimPod() {
-    if (!simPodPick.name) return
-    const key = `${simPodPick.namespace}/${simPodPick.name}`
-    if (simPods.some((p) => `${p.namespace}/${p.name}` === key)) return
-    setSimPods((prev) => [...prev, { namespace: simPodPick.namespace, name: simPodPick.name }])
-    setSimPodPick((p) => ({ ...p, name: '' }))
+  function addTarget(type) {
+    const t = newTarget(type)
+    if (type === 'Node' && nodes.length) {
+      const worker = nodes.find((n) => (n.roles || []).includes('worker')) || nodes[0]
+      t.nodeName = worker.name
+    }
+    setTargets((prev) => [...prev, t])
   }
 
-  function removeSimPod(key) {
-    setSimPods((prev) => prev.filter((p) => `${p.namespace}/${p.name}` !== key))
+  function removeTarget(id) {
+    setTargets((prev) => (prev.length <= 1 ? prev : prev.filter((t) => t.id !== id)))
   }
 
-  async function onStartSimultaneous(e) {
+  function buildBatchTargets() {
+    return targets.map((t) => {
+      const ifaces = t.iface && t.iface !== 'any' ? [t.iface] : ['any']
+      if (t.type === 'Node') {
+        return { type: 'Node', nodeName: t.nodeName, interfaces: ifaces }
+      }
+      return {
+        type: 'Pod',
+        podNamespace: t.podNamespace,
+        podName: t.podName,
+        interfaces: ifaces,
+      }
+    })
+  }
+
+  async function onStartBatch(e) {
     e.preventDefault()
-    if (!simNodes.length && !simPods.length) {
-      setError('Add at least one node or pod target for simultaneous capture')
+    for (const t of targets) {
+      if (t.type === 'Node' && !t.nodeName) {
+        setError('Each node target needs a node selected')
+        return
+      }
+      if (t.type === 'Pod' && (!t.podNamespace || !t.podName)) {
+        setError('Each pod target needs namespace and pod')
+        return
+      }
+    }
+    if (mode === 'rolling' && !form.matchIPs.trim()) {
+      setError('Rolling mode requires at least one match IP (traffic flow filter)')
       return
     }
     setBusy(true)
     setError('')
-    const batch = `sim-${Date.now()}`
-    const ns = form.namespace || DEFAULT_NS
-    const jobs = []
-    for (const nodeName of simNodes) {
-      const short = nodeName.split('.')[0].slice(-12)
-      jobs.push(
-        api.createCapture({
-          name: `sim-node-${short}-${batch.slice(-6)}`.replace(/[^a-z0-9-]/gi, '-').toLowerCase().slice(0, 63),
-          namespace: ns,
-          labels: {
-            'pcap.io/batch': batch,
-            'pcap.io/mode': 'simultaneous',
-            'pcap.io/target': 'node',
-          },
-          spec: buildSpec('Node', { nodeName }),
-        }),
-      )
-    }
-    for (const pod of simPods) {
-      jobs.push(
-        api.createCapture({
-          name: `sim-pod-${pod.name}`.replace(/[^a-z0-9-]/gi, '-').toLowerCase().slice(0, 50) + `-${batch.slice(-6)}`,
-          namespace: ns,
-          labels: {
-            'pcap.io/batch': batch,
-            'pcap.io/mode': 'simultaneous',
-            'pcap.io/target': 'pod',
-          },
-          spec: buildSpec('Pod', { podNamespace: pod.namespace, podName: pod.name }),
-        }),
-      )
-    }
     try {
-      const results = await Promise.allSettled(jobs)
-      const failed = results.filter((r) => r.status === 'rejected')
-      const ok = results.filter((r) => r.status === 'fulfilled').map((r) => r.value)
-      if (ok.length) setSelected(ok[0])
+      const matchIPs = form.matchIPs.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean)
+      const sess = await api.startBatch({
+        mode: mode === 'rolling' ? 'rolling' : 'simultaneous',
+        namespace: form.namespace || DEFAULT_NS,
+        duration: form.duration || '30s',
+        filter: form.filter || '',
+        matchIPs,
+        maxRounds: parseInt(form.maxRounds, 10) || 5,
+        minBytes: parseInt(form.minBytes, 10) || 64,
+        targets: buildBatchTargets(),
+      })
+      setBatchSession(sess)
       await refresh()
-      if (failed.length) {
-        setError(`Started ${ok.length}/${results.length}; ${failed.length} failed: ${failed[0].reason?.message || failed[0].reason}`)
-      }
     } catch (err) {
       setError(err.message)
     } finally {
@@ -318,6 +379,8 @@ export default function App() {
     label: `${p.name}${p.nodeName ? ` @ ${p.nodeName}` : ''}`,
   }))
 
+  const modeTitle = mode === 'rolling' ? 'Rolling capture' : mode === 'simultaneous' ? 'Simultaneous capture' : 'New capture'
+
   return (
     <div className="app">
       <header className="topbar">
@@ -340,313 +403,230 @@ export default function App() {
 
       <main className="layout">
         <aside className="panel form-panel">
-          <div className="panel-header">
-            <h2>{mode === 'simultaneous' ? 'Simultaneous capture' : 'New capture'}</h2>
-          </div>
+          <div className="panel-header"><h2>{modeTitle}</h2></div>
           <div className="panel-body">
             <div className="field">
               <span className="field-label">Mode</span>
-              <div className="seg">
-                <button type="button" className={mode === 'single' ? 'active' : ''} onClick={() => setMode('single')}>
-                  Single
-                </button>
-                <button
-                  type="button"
-                  className={mode === 'simultaneous' ? 'active' : ''}
-                  onClick={() => setMode('simultaneous')}
-                >
-                  Simultaneous
-                </button>
+              <div className="seg seg-3">
+                <button type="button" className={mode === 'single' ? 'active' : ''} onClick={() => setMode('single')}>Single</button>
+                <button type="button" className={mode === 'simultaneous' ? 'active' : ''} onClick={() => setMode('simultaneous')}>Simultaneous</button>
+                <button type="button" className={mode === 'rolling' ? 'active' : ''} onClick={() => setMode('rolling')}>Rolling</button>
               </div>
             </div>
 
             {mode === 'single' ? (
-            <form className="form-grid" onSubmit={onCreate}>
-              <label className="field">
-                <span className="field-label">Name (optional)</span>
-                <input
-                  className="compact-input"
-                  value={form.name}
-                  onChange={(e) => setForm({ ...form, name: e.target.value })}
-                  placeholder="auto if empty"
-                />
-              </label>
-
-              <label className="field">
-                <span className="field-label">CR namespace</span>
-                <input
-                  className="compact-input"
-                  value={form.namespace}
-                  onChange={(e) => setForm({ ...form, namespace: e.target.value })}
-                />
-              </label>
-
-              <div className="field">
-                <span className="field-label">Target</span>
-                <div className="seg">
-                  <button
-                    type="button"
-                    className={form.targetType === 'Node' ? 'active' : ''}
-                    onClick={() => setForm({ ...form, targetType: 'Node', interfaces: ['any'] })}
-                  >
-                    Node
-                  </button>
-                  <button
-                    type="button"
-                    className={form.targetType === 'Pod' ? 'active' : ''}
-                    onClick={() => setForm({ ...form, targetType: 'Pod', interfaces: ['any'], podName: '' })}
-                  >
-                    Pod
-                  </button>
-                </div>
-              </div>
-
-              {form.targetType === 'Node' ? (
-                <CompactSelect
-                  label="Node"
-                  value={form.nodeName}
-                  onChange={(v) => setForm({ ...form, nodeName: v, interfaces: ['any'] })}
-                  options={nodeOptions}
-                  required
-                />
-              ) : (
-                <>
-                  <CompactSelect
-                    label="Pod namespace"
-                    value={form.podNamespace}
-                    onChange={(v) => setForm({ ...form, podNamespace: v, podName: '', interfaces: ['any'] })}
-                    options={nsOptions}
-                  />
-                  <CompactSelect
-                    label="Pod"
-                    value={form.podName}
-                    onChange={(v) => setForm({ ...form, podName: v, interfaces: ['any'] })}
-                    options={podOptions}
-                    placeholder="Select a pod…"
-                    required
-                  />
-                </>
-              )}
-
-              <div className="iface-block">
-                <div className="iface-header">
-                  <span className="field-label">
-                    {form.targetType === 'Node' ? 'Node interface' : 'Pod interface'}
-                  </span>
-                  <div className="iface-actions">
-                    <label className="tiny-check">
-                      <input
-                        type="checkbox"
-                        checked={showAllIfaces}
-                        onChange={(e) => setShowAllIfaces(e.target.checked)}
-                      />
-                      all
-                    </label>
-                    <button
-                      type="button"
-                      className="ghost tiny"
-                      onClick={loadInterfaces}
-                      disabled={ifacesLoading || (form.targetType === 'Pod' && !form.podName)}
-                    >
-                      {ifacesLoading ? '…' : 'Rescan'}
-                    </button>
+              <form className="form-grid" onSubmit={onCreate}>
+                <label className="field">
+                  <span className="field-label">Name (optional)</span>
+                  <input className="compact-input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="auto if empty" />
+                </label>
+                <label className="field">
+                  <span className="field-label">CR namespace</span>
+                  <input className="compact-input" value={form.namespace} onChange={(e) => setForm({ ...form, namespace: e.target.value })} />
+                </label>
+                <div className="field">
+                  <span className="field-label">Target</span>
+                  <div className="seg">
+                    <button type="button" className={form.targetType === 'Node' ? 'active' : ''} onClick={() => setForm({ ...form, targetType: 'Node', interfaces: ['any'] })}>Node</button>
+                    <button type="button" className={form.targetType === 'Pod' ? 'active' : ''} onClick={() => setForm({ ...form, targetType: 'Pod', interfaces: ['any'], podName: '' })}>Pod</button>
                   </div>
                 </div>
-                <select
-                  className="compact-select iface-select"
-                  value={(form.interfaces || [])[0] || 'any'}
-                  onChange={(e) => setForm({ ...form, interfaces: [e.target.value] })}
-                  disabled={ifacesLoading}
-                >
-                  {visibleIfaces.map((iface) => (
-                    <option key={iface.name} value={iface.name}>
-                      {iface.name}
-                      {iface.state && iface.state !== 'pseudo' ? ` (${iface.state})` : ''}
-                      {iface.addresses?.[0] ? ` — ${iface.addresses[0]}` : ''}
-                    </option>
-                  ))}
-                </select>
-                <div className="iface-multi">
-                  {visibleIfaces.filter((i) => i.name !== 'any').slice(0, showAllIfaces ? 40 : 12).map((iface) => {
-                    const checked = (form.interfaces || []).includes(iface.name)
-                    return (
-                      <button
-                        key={iface.name}
-                        type="button"
-                        className={`chip ${checked ? 'on' : ''}`}
-                        onClick={() => toggleIface(iface.name)}
-                        title={(iface.addresses || []).join(', ')}
-                      >
-                        {iface.name}
+                {form.targetType === 'Node' ? (
+                  <CompactSelect label="Node" value={form.nodeName} onChange={(v) => setForm({ ...form, nodeName: v, interfaces: ['any'] })} options={nodeOptions} required />
+                ) : (
+                  <>
+                    <CompactSelect label="Pod namespace" value={form.podNamespace} onChange={(v) => setForm({ ...form, podNamespace: v, podName: '', interfaces: ['any'] })} options={nsOptions} />
+                    <CompactSelect label="Pod" value={form.podName} onChange={(v) => setForm({ ...form, podName: v, interfaces: ['any'] })} options={podOptions} placeholder="Select a pod…" required />
+                  </>
+                )}
+                <div className="iface-block">
+                  <div className="iface-header">
+                    <span className="field-label">{form.targetType === 'Node' ? 'Node interface' : 'Pod interface'}</span>
+                    <div className="iface-actions">
+                      <label className="tiny-check">
+                        <input type="checkbox" checked={showAllIfaces} onChange={(e) => setShowAllIfaces(e.target.checked)} />
+                        all
+                      </label>
+                      <button type="button" className="ghost tiny" onClick={loadInterfaces} disabled={ifacesLoading || (form.targetType === 'Pod' && !form.podName)}>
+                        {ifacesLoading ? '…' : 'Rescan'}
                       </button>
-                    )
-                  })}
-                  {(form.interfaces || []).includes('any') && (
-                    <span className="chip on locked">any</span>
-                  )}
-                </div>
-                {ifaceError && <div className="error">{ifaceError}</div>}
-                <p className="iface-note">Pick one NIC (primary/secondary) or leave <span className="mono">any</span>.</p>
-              </div>
-
-              <label className="field">
-                <span className="field-label">Duration</span>
-                <input
-                  className="compact-input"
-                  value={form.duration}
-                  onChange={(e) => setForm({ ...form, duration: e.target.value })}
-                  placeholder="30s"
-                />
-              </label>
-
-              <label className="field">
-                <span className="field-label">BPF filter</span>
-                <input
-                  className="compact-input mono"
-                  value={form.filter}
-                  onChange={(e) => setForm({ ...form, filter: e.target.value })}
-                  placeholder="tcp port 443"
-                />
-              </label>
-
-              <button className="primary" type="submit" disabled={busy}>
-                {busy ? 'Starting…' : 'Start capture'}
-              </button>
-              {error && <div className="error">{error}</div>}
-            </form>
-            ) : (
-            <form className="form-grid" onSubmit={onStartSimultaneous}>
-              <p className="sim-help">
-                Start captures on multiple nodes and/or pods at the same time. Each target gets its own
-                PacketCapture CR and Job; results share a batch id in history.
-              </p>
-
-              <label className="field">
-                <span className="field-label">CR namespace</span>
-                <input
-                  className="compact-input"
-                  value={form.namespace}
-                  onChange={(e) => setForm({ ...form, namespace: e.target.value })}
-                />
-              </label>
-
-              <div className="field">
-                <span className="field-label">Nodes ({simNodes.length} selected)</span>
-                <div className="sim-checklist">
-                  {nodes.length === 0 && <span className="muted-sm">No nodes loaded</span>}
-                  {nodes.map((n) => (
-                    <label key={n.name} className="sim-check">
-                      <input
-                        type="checkbox"
-                        checked={simNodes.includes(n.name)}
-                        onChange={() => toggleSimNode(n.name)}
-                      />
-                      <span className="mono">{n.name}</span>
-                      {(n.roles || []).length > 0 && (
-                        <span className="muted-sm">[{n.roles.join(',')}]</span>
-                      )}
-                    </label>
-                  ))}
-                </div>
-                <div className="row-actions" style={{ marginTop: '0.35rem' }}>
-                  <button
-                    type="button"
-                    className="ghost tiny"
-                    onClick={() => setSimNodes(nodes.map((n) => n.name))}
-                  >
-                    All nodes
-                  </button>
-                  <button type="button" className="ghost tiny" onClick={() => setSimNodes([])}>
-                    Clear
-                  </button>
-                </div>
-              </div>
-
-              <div className="field">
-                <span className="field-label">Pods ({simPods.length} added)</span>
-                <div className="sim-pod-add">
-                  <select
-                    className="compact-select"
-                    value={simPodPick.namespace}
-                    onChange={(e) => setSimPodPick({ namespace: e.target.value, name: '' })}
-                  >
-                    {nsOptions.map((ns) => (
-                      <option key={ns} value={ns}>{ns}</option>
-                    ))}
-                  </select>
-                  <select
-                    className="compact-select"
-                    value={simPodPick.name}
-                    onChange={(e) => setSimPodPick({ ...simPodPick, name: e.target.value })}
-                  >
-                    <option value="">Select pod…</option>
-                    {simPodsList.map((p) => (
-                      <option key={p.name} value={p.name}>
-                        {p.name}{p.nodeName ? ` @ ${p.nodeName}` : ''}
+                    </div>
+                  </div>
+                  <select className="compact-select iface-select" value={(form.interfaces || [])[0] || 'any'} onChange={(e) => setForm({ ...form, interfaces: [e.target.value] })} disabled={ifacesLoading}>
+                    {visibleIfaces.map((iface) => (
+                      <option key={iface.name} value={iface.name}>
+                        {iface.name}
+                        {iface.state && iface.state !== 'pseudo' ? ` (${iface.state})` : ''}
+                        {iface.addresses?.[0] ? ` — ${iface.addresses[0]}` : ''}
                       </option>
                     ))}
                   </select>
-                  <button type="button" className="ghost tiny" onClick={addSimPod} disabled={!simPodPick.name}>
-                    Add
-                  </button>
+                  <div className="iface-multi">
+                    {visibleIfaces.filter((i) => i.name !== 'any').slice(0, showAllIfaces ? 40 : 12).map((iface) => (
+                      <button key={iface.name} type="button" className={`chip ${(form.interfaces || []).includes(iface.name) ? 'on' : ''}`} onClick={() => toggleIface(iface.name)} title={(iface.addresses || []).join(', ')}>
+                        {iface.name}
+                      </button>
+                    ))}
+                    {(form.interfaces || []).includes('any') && <span className="chip on locked">any</span>}
+                  </div>
+                  {ifaceError && <div className="error">{ifaceError}</div>}
                 </div>
-                {simPods.length > 0 && (
-                  <div className="iface-multi" style={{ marginTop: '0.35rem' }}>
-                    {simPods.map((p) => {
-                      const key = `${p.namespace}/${p.name}`
+                <label className="field">
+                  <span className="field-label">Duration</span>
+                  <input className="compact-input" value={form.duration} onChange={(e) => setForm({ ...form, duration: e.target.value })} placeholder="30s" />
+                </label>
+                <label className="field">
+                  <span className="field-label">BPF filter</span>
+                  <input className="compact-input mono" value={form.filter} onChange={(e) => setForm({ ...form, filter: e.target.value })} placeholder="tcp port 443" />
+                </label>
+                <button className="primary" type="submit" disabled={busy}>{busy ? 'Starting…' : 'Start capture'}</button>
+                {error && <div className="error">{error}</div>}
+              </form>
+            ) : (
+              <form className="form-grid" onSubmit={onStartBatch}>
+                <p className="sim-help">
+                  {mode === 'rolling'
+                    ? 'Rolling runs timed rounds on every target (each with its own interface). When a round ends, pcaps are checked for your match IPs. If none match, old pcaps are deleted and a new round starts until success or max rounds.'
+                    : 'Each target has its own interface. All captures start together and share a batch id.'}
+                </p>
+
+                <label className="field">
+                  <span className="field-label">CR namespace</span>
+                  <input className="compact-input" value={form.namespace} onChange={(e) => setForm({ ...form, namespace: e.target.value })} />
+                </label>
+
+                <div className="field">
+                  <div className="iface-header">
+                    <span className="field-label">Targets ({targets.length})</span>
+                    <div className="iface-actions">
+                      <button type="button" className="ghost tiny" onClick={() => addTarget('Node')}>+ Node</button>
+                      <button type="button" className="ghost tiny" onClick={() => addTarget('Pod')}>+ Pod</button>
+                    </div>
+                  </div>
+                  <div className="target-list">
+                    {targets.map((t, idx) => {
+                      const opts = (t.ifaceOptions || []).filter((i) => showAllIfaces || isPrimaryIface(i.name) || i.name === t.iface)
+                      const podOpts = (targetPods[t.id] || []).map((p) => ({
+                        value: p.name,
+                        label: `${p.name}${p.nodeName ? ` @ ${p.nodeName}` : ''}`,
+                      }))
                       return (
-                        <button
-                          key={key}
-                          type="button"
-                          className="chip on"
-                          onClick={() => removeSimPod(key)}
-                          title="Remove"
-                        >
-                          {key} ×
-                        </button>
+                        <div key={t.id} className="target-card">
+                          <div className="target-card__head">
+                            <strong>#{idx + 1} {t.type}</strong>
+                            <button type="button" className="ghost tiny" onClick={() => removeTarget(t.id)} disabled={targets.length <= 1}>Remove</button>
+                          </div>
+                          <div className="seg">
+                            <button type="button" className={t.type === 'Node' ? 'active' : ''} onClick={() => updateTarget(t.id, { type: 'Node', podName: '', iface: 'any' })}>Node</button>
+                            <button type="button" className={t.type === 'Pod' ? 'active' : ''} onClick={() => updateTarget(t.id, { type: 'Pod', nodeName: '', iface: 'any' })}>Pod</button>
+                          </div>
+                          {t.type === 'Node' ? (
+                            <CompactSelect
+                              label="Node"
+                              value={t.nodeName}
+                              onChange={(v) => updateTarget(t.id, { nodeName: v, iface: 'any' })}
+                              options={nodeOptions}
+                              required
+                            />
+                          ) : (
+                            <>
+                              <CompactSelect
+                                label="Pod namespace"
+                                value={t.podNamespace}
+                                onChange={(v) => updateTarget(t.id, { podNamespace: v, podName: '', iface: 'any' })}
+                                options={nsOptions}
+                              />
+                              <CompactSelect
+                                label="Pod"
+                                value={t.podName}
+                                onChange={(v) => updateTarget(t.id, { podName: v, iface: 'any' })}
+                                options={podOpts}
+                                placeholder="Select a pod…"
+                                required
+                              />
+                            </>
+                          )}
+                          <label className="field">
+                            <span className="field-label">
+                              Interface {t.ifaceLoading ? '(scanning…)' : ''}
+                            </span>
+                            <select
+                              className="compact-select"
+                              value={t.iface || 'any'}
+                              onChange={(e) => updateTarget(t.id, { iface: e.target.value })}
+                              disabled={t.ifaceLoading}
+                            >
+                              {(opts.length ? opts : [{ name: 'any' }]).map((iface) => (
+                                <option key={iface.name} value={iface.name}>
+                                  {iface.name}
+                                  {iface.addresses?.[0] ? ` — ${iface.addresses[0]}` : ''}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          {t.ifaceError && <div className="error">{t.ifaceError}</div>}
+                          <button type="button" className="ghost tiny" onClick={() => loadTargetIfaces(t)} disabled={t.ifaceLoading}>
+                            Rescan ifaces
+                          </button>
+                        </div>
                       )
                     })}
                   </div>
+                </div>
+
+                {mode === 'rolling' && (
+                  <>
+                    <label className="field">
+                      <span className="field-label">Match IPs (traffic flow)</span>
+                      <input
+                        className="compact-input mono"
+                        value={form.matchIPs}
+                        onChange={(e) => setForm({ ...form, matchIPs: e.target.value })}
+                        placeholder="10.0.1.5, 192.168.1.10"
+                        required
+                      />
+                      <span className="iface-note">Round succeeds when any pcap contains these IPs; otherwise prune and retry.</span>
+                    </label>
+                    <label className="field">
+                      <span className="field-label">Max rounds</span>
+                      <input className="compact-input" value={form.maxRounds} onChange={(e) => setForm({ ...form, maxRounds: e.target.value })} placeholder="5" />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">Min meaningful size (bytes)</span>
+                      <input className="compact-input" value={form.minBytes} onChange={(e) => setForm({ ...form, minBytes: e.target.value })} placeholder="64" />
+                    </label>
+                  </>
                 )}
-              </div>
 
-              <label className="field">
-                <span className="field-label">Interface (all targets)</span>
-                <input
-                  className="compact-input mono"
-                  value={(form.interfaces || [])[0] || 'any'}
-                  onChange={(e) => setForm({ ...form, interfaces: [e.target.value || 'any'] })}
-                  placeholder="any | ens5 | eth0"
-                />
-              </label>
+                <label className="field">
+                  <span className="field-label">{mode === 'rolling' ? 'Round duration (time limit)' : 'Duration'}</span>
+                  <input className="compact-input" value={form.duration} onChange={(e) => setForm({ ...form, duration: e.target.value })} placeholder="30s" />
+                </label>
+                <label className="field">
+                  <span className="field-label">Extra BPF filter (optional)</span>
+                  <input className="compact-input mono" value={form.filter} onChange={(e) => setForm({ ...form, filter: e.target.value })} placeholder="tcp port 443" />
+                </label>
 
-              <label className="field">
-                <span className="field-label">Duration</span>
-                <input
-                  className="compact-input"
-                  value={form.duration}
-                  onChange={(e) => setForm({ ...form, duration: e.target.value })}
-                  placeholder="30s"
-                />
-              </label>
-
-              <label className="field">
-                <span className="field-label">BPF filter</span>
-                <input
-                  className="compact-input mono"
-                  value={form.filter}
-                  onChange={(e) => setForm({ ...form, filter: e.target.value })}
-                  placeholder="tcp port 443"
-                />
-              </label>
-
-              <button className="primary" type="submit" disabled={busy || (!simNodes.length && !simPods.length)}>
-                {busy
-                  ? 'Starting…'
-                  : `Start ${simNodes.length + simPods.length || ''} simultaneous capture${simNodes.length + simPods.length === 1 ? '' : 's'}`}
-              </button>
-              {error && <div className="error">{error}</div>}
-            </form>
+                <button className="primary" type="submit" disabled={busy}>
+                  {busy
+                    ? 'Starting…'
+                    : mode === 'rolling'
+                      ? `Start rolling (${targets.length} targets)`
+                      : `Start ${targets.length} simultaneous capture${targets.length === 1 ? '' : 's'}`}
+                </button>
+                {error && <div className="error">{error}</div>}
+                {batchSession && (
+                  <div className="batch-status">
+                    <div><span>Session</span><strong className="mono">{batchSession.id}</strong></div>
+                    <div><span>Phase</span><strong>{batchSession.phase}</strong></div>
+                    <div><span>Round</span><strong>{batchSession.round}/{batchSession.maxRounds}</strong></div>
+                    <div><span>Status</span><strong>{batchSession.message}</strong></div>
+                    {batchSession.matchedFiles?.length > 0 && (
+                      <div><span>Matched</span><strong className="mono">{batchSession.matchedFiles.join(', ')}</strong></div>
+                    )}
+                  </div>
+                )}
+              </form>
             )}
           </div>
         </aside>
@@ -685,6 +665,7 @@ export default function App() {
                           ? c.spec.interfaces.join(',')
                           : 'any'
                         const batch = c.metadata?.labels?.['pcap.io/batch'] || ''
+                        const round = c.metadata?.labels?.['pcap.io/round']
                         return (
                           <tr
                             key={`${c.metadata.namespace}/${c.metadata.name}`}
@@ -694,7 +675,10 @@ export default function App() {
                             <td className="mono">{c.metadata.name}</td>
                             <td>
                               {batch ? (
-                                <span className="batch-pill" title={batch}>{batch.replace(/^sim-/, '').slice(-8)}</span>
+                                <span className="batch-pill" title={`${batch}${round ? ` round ${round}` : ''}`}>
+                                  {(batch.replace(/^batch-/, '').slice(-8))}
+                                  {round ? ` r${round}` : ''}
+                                </span>
                               ) : (
                                 <span className="muted-sm">—</span>
                               )}
