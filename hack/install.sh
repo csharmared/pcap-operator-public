@@ -16,11 +16,14 @@ NS="${PCAP_NAMESPACE:-pcap-system}"
 VERSION="${VERSION:-0.1.0}"
 CSV_NAME="pcap-operator.v${VERSION}"
 INTERNAL_REG="image-registry.openshift-image-registry.svc:5000/${NS}"
-IMG_OPERATOR="${IMG_OPERATOR:-${INTERNAL_REG}/pcap-operator:latest}"
-IMG_CAPTURE="${IMG_CAPTURE:-${INTERNAL_REG}/pcap-capture:latest}"
-IMG_CONSOLE_PLUGIN="${IMG_CONSOLE_PLUGIN:-${INTERNAL_REG}/pcap-console-plugin:latest}"
-IMG_BUNDLE="${IMG_BUNDLE:-${INTERNAL_REG}/pcap-operator-bundle:latest}"
-IMG_CATALOG="${IMG_CATALOG:-${INTERNAL_REG}/pcap-operator-catalog:latest}"
+# Prefer an immutable install tag so CatalogSource/Subscription never stick on a
+# stale :latest digest from a previous lab build.
+INSTALL_TAG="${INSTALL_TAG:-v${VERSION}-$(date +%s)}"
+IMG_OPERATOR="${IMG_OPERATOR:-${INTERNAL_REG}/pcap-operator:${INSTALL_TAG}}"
+IMG_CAPTURE="${IMG_CAPTURE:-${INTERNAL_REG}/pcap-capture:${INSTALL_TAG}}"
+IMG_CONSOLE_PLUGIN="${IMG_CONSOLE_PLUGIN:-${INTERNAL_REG}/pcap-console-plugin:${INSTALL_TAG}}"
+IMG_BUNDLE="${IMG_BUNDLE:-${INTERNAL_REG}/pcap-operator-bundle:${INSTALL_TAG}}"
+IMG_CATALOG="${IMG_CATALOG:-${INTERNAL_REG}/pcap-operator-catalog:${INSTALL_TAG}}"
 SKIP_BUILD="${SKIP_BUILD:-0}"
 
 need() { command -v "$1" >/dev/null || { echo "missing required command: $1" >&2; exit 1; }; }
@@ -42,15 +45,24 @@ oc apply -f "${ROOT}/config/build/buildconfigs.yaml"
 if [[ "${SKIP_BUILD}" != "1" ]]; then
   echo "==> Building pcap-operator (includes dashboard UI)"
   oc -n "${NS}" start-build pcap-operator --from-dir="${ROOT}" --follow
+  oc -n "${NS}" tag "pcap-operator:latest" "pcap-operator:${INSTALL_TAG}"
 
   echo "==> Building pcap-capture"
   oc -n "${NS}" start-build pcap-capture --from-dir="${ROOT}/capture-image" --follow
+  oc -n "${NS}" tag "pcap-capture:latest" "pcap-capture:${INSTALL_TAG}"
 
   echo "==> Building pcap-console-plugin"
   oc -n "${NS}" start-build pcap-console-plugin --from-dir="${ROOT}/ui/console-plugin" --follow
+  oc -n "${NS}" tag "pcap-console-plugin:latest" "pcap-console-plugin:${INSTALL_TAG}"
 else
-  echo "==> SKIP_BUILD=1 — reusing existing ImageStream tags"
+  echo "==> SKIP_BUILD=1 — reusing existing ImageStream tags (${INSTALL_TAG})"
 fi
+echo "==> Install images"
+echo "    operator=${IMG_OPERATOR}"
+echo "    capture=${IMG_CAPTURE}"
+echo "    plugin=${IMG_CONSOLE_PLUGIN}"
+echo "    bundle=${IMG_BUNDLE}"
+echo "    catalog=${IMG_CATALOG}"
 
 echo "==> Staging OLM bundle with cluster image refs"
 STAGE="$(mktemp -d)"
@@ -81,8 +93,10 @@ sed -i \
   "${STAGE}/bundle/manifests/pcap-operator.clusterserviceversion.yaml"
 
 echo "==> Building bundle image"
-# Binary build context must include bundle.Dockerfile at root
+# Binary build context must include bundle.Dockerfile at root.
+# BuildConfigs publish :latest; retag to INSTALL_TAG for CatalogSource/Subscription.
 oc -n "${NS}" start-build pcap-operator-bundle --from-dir="${STAGE}" --follow
+oc -n "${NS}" tag "pcap-operator-bundle:latest" "pcap-operator-bundle:${INSTALL_TAG}"
 
 echo "==> Generating file-based catalog"
 BUNDLE_IMG="${IMG_BUNDLE}" "${ROOT}/hack/gen-catalog.sh" "${STAGE}/bundle" "${STAGE}/catalog"
@@ -132,6 +146,7 @@ if ! oc -n "${NS}" start-build pcap-operator-catalog --from-dir="${STAGE}" --fol
   echo "ERROR: catalog image build failed" >&2
   exit 1
 fi
+oc -n "${NS}" tag "pcap-operator-catalog:latest" "pcap-operator-catalog:${INSTALL_TAG}"
 
 echo "==> Allow marketplace / OLM to pull catalog + bundle from ${NS}"
 oc policy add-role-to-group system:image-puller system:serviceaccounts:openshift-marketplace -n "${NS}" 2>/dev/null || true
