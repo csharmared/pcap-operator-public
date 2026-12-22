@@ -40,6 +40,25 @@ make docker-build docker-push \
   IMG_CONSOLE_PLUGIN=$REGISTRY/pcap-console-plugin:$VERSION
 ```
 
+## Troubleshooting
+
+If you see:
+
+```text
+error: "pcap-console-plugin:latest" is not currently pointing to an image
+```
+
+the console-plugin **build failed** before producing an image (often on older
+Dockerfiles that ran `microdnf install nginx` on bare UBI). Check:
+
+```bash
+oc -n pcap-system get builds
+oc -n pcap-system logs -f build/pcap-console-plugin-<N>
+```
+
+Then pull the latest repo and re-run `./hack/install.sh` (runtime image is now
+`ubi9/nginx-124`, which does not need microdnf for nginx).
+
 ## Verify
 
 ```bash

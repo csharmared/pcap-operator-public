@@ -3,19 +3,20 @@ FROM registry.access.redhat.com/ubi9/nodejs-20:latest AS builder
 USER 0
 WORKDIR /opt/app-root/src
 COPY package.json package-lock.json* ./
-RUN npm ci
+# Prefer reproducible npm ci; fall back when lockfile is missing/corrupt.
+RUN if [ -s package-lock.json ]; then npm ci; else npm install; fi
 COPY webpack.config.js tsconfig.json console-extensions.json console-plugin.json ./
 COPY src ./src
 RUN npm run build
 
-# Stage 2: nginx serving plugin-manifest + remoteEntry over TLS
-FROM registry.access.redhat.com/ubi9/ubi-minimal:latest
+# Stage 2: serve plugin-manifest + remoteEntry over TLS.
+# Use the nginx UBI image so builds do not need microdnf/subscriptions
+# (bare ubi-minimal + microdnf install often fails on fresh clusters).
+FROM registry.access.redhat.com/ubi9/nginx-124:latest
 USER 0
-RUN microdnf install -y nginx openssl \
-    && microdnf clean all \
-    && mkdir -p /var/serving-cert /usr/share/nginx/html /etc/nginx/conf.d /tmp/nginx \
-    && chmod -R g+rwx /var/log/nginx /var/lib/nginx /usr/share/nginx/html /etc/nginx /tmp/nginx \
-    && chown -R 1001:0 /var/log/nginx /var/lib/nginx /usr/share/nginx/html /etc/nginx /tmp/nginx
+RUN mkdir -p /var/serving-cert /usr/share/nginx/html /tmp/nginx \
+    && chmod -R g+rwx /usr/share/nginx/html /tmp/nginx /var/serving-cert \
+    && chown -R 1001:0 /usr/share/nginx/html /tmp/nginx /var/serving-cert
 
 COPY --from=builder /opt/app-root/src/dist/ /usr/share/nginx/html/
 COPY nginx-template.conf /etc/nginx/nginx.conf.template

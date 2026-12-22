@@ -42,18 +42,40 @@ oc get ns "${NS}" >/dev/null 2>&1 || oc create ns "${NS}"
 echo "==> ImageStreams + BuildConfigs"
 oc apply -f "${ROOT}/config/build/buildconfigs.yaml"
 
+# Retag :latest → INSTALL_TAG only after the ImageStream actually has an image.
+wait_istag() {
+  local name="$1"
+  local tries="${2:-30}"
+  local i
+  for i in $(seq 1 "${tries}"); do
+    if oc -n "${NS}" get istag "${name}:latest" -o jsonpath='{.image.dockerImageReference}' 2>/dev/null | grep -q .; then
+      return 0
+    fi
+    sleep 2
+  done
+  echo "ERROR: ImageStreamTag ${name}:latest was not created. Build failed or did not push." >&2
+  echo "       Check: oc -n ${NS} get builds,logs -f build/${name}-*" >&2
+  return 1
+}
+
+retag_latest() {
+  local name="$1"
+  wait_istag "${name}"
+  oc -n "${NS}" tag "${name}:latest" "${name}:${INSTALL_TAG}"
+}
+
 if [[ "${SKIP_BUILD}" != "1" ]]; then
   echo "==> Building pcap-operator (includes dashboard UI)"
   oc -n "${NS}" start-build pcap-operator --from-dir="${ROOT}" --follow
-  oc -n "${NS}" tag "pcap-operator:latest" "pcap-operator:${INSTALL_TAG}"
+  retag_latest pcap-operator
 
   echo "==> Building pcap-capture"
   oc -n "${NS}" start-build pcap-capture --from-dir="${ROOT}/capture-image" --follow
-  oc -n "${NS}" tag "pcap-capture:latest" "pcap-capture:${INSTALL_TAG}"
+  retag_latest pcap-capture
 
   echo "==> Building pcap-console-plugin"
   oc -n "${NS}" start-build pcap-console-plugin --from-dir="${ROOT}/ui/console-plugin" --follow
-  oc -n "${NS}" tag "pcap-console-plugin:latest" "pcap-console-plugin:${INSTALL_TAG}"
+  retag_latest pcap-console-plugin
 else
   echo "==> SKIP_BUILD=1 — reusing existing ImageStream tags (${INSTALL_TAG})"
 fi
@@ -96,7 +118,7 @@ echo "==> Building bundle image"
 # Binary build context must include bundle.Dockerfile at root.
 # BuildConfigs publish :latest; retag to INSTALL_TAG for CatalogSource/Subscription.
 oc -n "${NS}" start-build pcap-operator-bundle --from-dir="${STAGE}" --follow
-oc -n "${NS}" tag "pcap-operator-bundle:latest" "pcap-operator-bundle:${INSTALL_TAG}"
+retag_latest pcap-operator-bundle
 
 echo "==> Generating file-based catalog"
 BUNDLE_IMG="${IMG_BUNDLE}" "${ROOT}/hack/gen-catalog.sh" "${STAGE}/bundle" "${STAGE}/catalog"
@@ -146,7 +168,7 @@ if ! oc -n "${NS}" start-build pcap-operator-catalog --from-dir="${STAGE}" --fol
   echo "ERROR: catalog image build failed" >&2
   exit 1
 fi
-oc -n "${NS}" tag "pcap-operator-catalog:latest" "pcap-operator-catalog:${INSTALL_TAG}"
+retag_latest pcap-operator-catalog
 
 echo "==> Allow marketplace / OLM to pull catalog + bundle from ${NS}"
 oc policy add-role-to-group system:image-puller system:serviceaccounts:openshift-marketplace -n "${NS}" 2>/dev/null || true
