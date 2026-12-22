@@ -1,8 +1,7 @@
-# Artifact storage (0.2.0-beta)
+# Artifact storage (0.2.0-beta.2)
 
-> Develop and test on the **`beta`** branch. Do not rely on this for production until
-> it graduates to a tagged **0.2.0** on `master`.
-
+> Shipped on **`main`** / **`master`** / **`beta`** as tag **`v0.2.0-beta.2`**.
+> Treat as beta until a final **0.2.0** catalogue release.
 Captures still upload to the operator’s `--artifacts-dir` (default `/artifacts`).
 What backs that directory, and whether files are also copied remotely, is configurable.
 

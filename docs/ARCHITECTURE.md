@@ -1,6 +1,6 @@
 # Packet Capture Operator — Architecture & Code Guide
 
-**Version:** 0.1.0  
+**Version:** 0.2.0-beta.2  
 **Scope:** How capture, storage, download, and UI/API pieces fit together, and which source files implement each function.
 
 ---
@@ -19,7 +19,9 @@ Pipeline shown in the UI:
 | Schedule | Create a privileged capture Job on that node |
 | Capture | Job runs `tcpdump` (host or pod netns) |
 | Upload | Job HTTP-PUTs the `.pcap` to the operator |
-| Ready | File is on operator disk; download API is available |
+| Ready | File is on operator disk (and optionally copied to PVC / SCP); download API is available |
+
+After upload, optional **per-capture storage** (`spec.storage`) can copy the file to a PVC or remote host (SCP via Secret or temporary password). See `docs/STORAGE.md`.
 
 ---
 
@@ -343,4 +345,4 @@ hack/{install,cleanup}.sh            # lab lifecycle
 
 ---
 
-*Generated for Packet Capture Operator 0.1.0. For install steps see `docs/INSTALL.md`.*
+*Generated for Packet Capture Operator 0.2.0-beta.2. For install steps see `docs/INSTALL.md`. Storage backends: `docs/STORAGE.md`.*

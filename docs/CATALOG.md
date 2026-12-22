@@ -15,7 +15,7 @@ Package metadata:
 |-------|--------|
 | Package name | `pcap-operator` |
 | Default channel | `alpha` |
-| CSV | `pcap-operator.v0.1.0` |
+| CSV | `pcap-operator.v0.1.0` (OLM package; product tag may be `0.2.0-beta.x`) |
 | Display name | Packet Capture Operator |
 | Categories | Networking, Monitoring |
 | Min OCP | 4.12+ (`com.redhat.openshift.versions: v4.12-v4.21`) |
@@ -97,7 +97,7 @@ Recommended CSV polish before catalogue review:
 - `spec.relatedImages` for disconnected mirroring  
 - Keep SCC (`pcap-capture`) **out of the OLM bundle** (OLM InstallPlans mark `SecurityContextConstraints` as `UnsupportedResource`). Apply it with `hack/install.sh` / `config/scc/` and call privileged capture out in the catalogue listing  
 - Run `operator-sdk bundle validate` and scorecard where required by your catalogue gate  
-- **0.1.0 is the first release**; subsequent catalogue updates use `0.2.0+`
+- **0.1.0 is the first catalogue release**; lab/product tags may be `0.2.0-beta.x` while the OLM CSV stays `v0.1.0` until the next catalogue PR
 
 ## Uninstall (Subscription path)
 
