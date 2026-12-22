@@ -95,6 +95,7 @@ spec:
                       type: string
                     scp:
                       type: object
+                      description: SCP destination. Prefer secretName; password is API-only temporary auth.
                       properties:
                         host:
                           type: string
@@ -107,7 +108,11 @@ spec:
                           type: string
                         secretName:
                           type: string
-                      required: [host, secretName]
+                          description: Secret with ssh-privatekey and/or password keys.
+                        password:
+                          type: string
+                          description: Temporary SSH password (dashboard converts to ephemeral Secret).
+                      required: [host]
             status:
               type: object
               properties:

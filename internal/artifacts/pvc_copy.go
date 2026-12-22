@@ -3,6 +3,7 @@ package artifacts
 import (
 	"context"
 	"fmt"
+	"os"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -32,6 +33,19 @@ func CopyToPVC(ctx context.Context, c client.Client, opts PVCCopyOptions) (strin
 		return "", fmt.Errorf("pvc %s/%s: %w", opts.Namespace, opts.PVCName, err)
 	}
 
+	ref := fmt.Sprintf("pvc://%s/%s/%s", opts.Namespace, opts.PVCName, opts.Filename)
+
+	// When the operator already stores artifacts on this PVC (same claim), the
+	// upload landed on the mount — skip a second attach (RWO + SCC).
+	if opts.AlreadyMountedPVC != "" && opts.AlreadyMountedPVC == opts.PVCName {
+		if opts.LocalPath != "" {
+			if st, err := os.Stat(opts.LocalPath); err == nil && st.Size() > 0 {
+				return ref, nil
+			}
+		}
+		return ref, nil
+	}
+
 	jobName := fmt.Sprintf("pcap-pvc-%d", time.Now().UnixNano())
 	if len(jobName) > 63 {
 		jobName = jobName[:63]
@@ -56,7 +70,8 @@ ls -la "/dest/%s"
 			BackoffLimit:            ptr.To[int32](1),
 			Template: corev1.PodTemplateSpec{
 				Spec: corev1.PodSpec{
-					RestartPolicy: corev1.RestartPolicyNever,
+					RestartPolicy:      corev1.RestartPolicyNever,
+					ServiceAccountName: "pcap-capture",
 					SecurityContext: &corev1.PodSecurityContext{
 						FSGroup:             ptr.To[int64](0),
 						FSGroupChangePolicy: ptr.To(corev1.FSGroupChangeOnRootMismatch),
@@ -95,7 +110,7 @@ ls -la "/dest/%s"
 		}
 		for _, cond := range cur.Status.Conditions {
 			if cond.Type == batchv1.JobComplete && cond.Status == corev1.ConditionTrue {
-				return fmt.Sprintf("pvc://%s/%s/%s", opts.Namespace, opts.PVCName, opts.Filename), nil
+				return ref, nil
 			}
 			if cond.Type == batchv1.JobFailed && cond.Status == corev1.ConditionTrue {
 				return "", fmt.Errorf("pvc copy job %s failed: %s", jobName, cond.Message)
@@ -117,4 +132,9 @@ type PVCCopyOptions struct {
 	Filename  string
 	SourceURL string
 	Image     string
+	// AlreadyMountedPVC is the claim currently mounted on the operator
+	// (PCAP_ARTIFACT_PVC_NAME). When it matches PVCName, no Job is created.
+	AlreadyMountedPVC string
+	// LocalPath is the on-disk artifact path used for the already-mounted check.
+	LocalPath string
 }

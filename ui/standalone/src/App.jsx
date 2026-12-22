@@ -130,6 +130,7 @@ export default function App() {
     scpUser: '',
     scpRemoteDir: '/tmp/pcaps',
     scpSecretName: '',
+    scpPassword: '',
   })
   const [pvcs, setPvcs] = useState([])
   const [sshSecrets, setSshSecrets] = useState([])
@@ -328,15 +329,17 @@ export default function App() {
       return { type: 'pvc', pvcName: form.pvcName }
     }
     if (t === 'scp') {
-      return {
-        type: 'scp',
-        scp: {
-          host: form.scpHost,
-          user: form.scpUser || undefined,
-          remoteDir: form.scpRemoteDir || '/tmp/pcaps',
-          secretName: form.scpSecretName,
-        },
+      const scp = {
+        host: form.scpHost,
+        user: form.scpUser || undefined,
+        remoteDir: form.scpRemoteDir || '/tmp/pcaps',
       }
+      if (form.scpSecretName) {
+        scp.secretName = form.scpSecretName
+      } else if (form.scpPassword) {
+        scp.password = form.scpPassword
+      }
+      return { type: 'scp', scp }
     }
     return { type: 'default' }
   }
@@ -362,7 +365,9 @@ export default function App() {
     }
     if (form.storageType === 'scp') {
       if (!form.scpHost) return 'SCP host is required'
-      if (!form.scpSecretName) return 'Select an SSH secret for SCP (create one in the namespace first)'
+      if (!form.scpSecretName && !form.scpPassword) {
+        return 'Select an SSH Secret or enter a temporary SSH password'
+      }
     }
     return ''
   }
@@ -377,7 +382,7 @@ export default function App() {
           <button type="button" className={form.storageType === 'scp' ? 'active' : ''} onClick={() => setForm({ ...form, storageType: 'scp' })}>SCP / bastion</button>
         </div>
         <span className="iface-note">
-          Default keeps the file on the operator volume. PVC copies into a claim in this namespace. SCP copies to a remote host using an SSH Secret (never paste keys in the UI).
+          Default keeps the file on the operator volume. PVC copies into a claim in this namespace. SCP uses an SSH Secret or a temporary password (keys stay out of the UI).
         </span>
         {form.storageType === 'pvc' && (
           <CompactSelect
@@ -404,15 +409,28 @@ export default function App() {
               <input className="compact-input mono" value={form.scpRemoteDir} onChange={(e) => setForm({ ...form, scpRemoteDir: e.target.value })} placeholder="/tmp/pcaps" />
             </label>
             <CompactSelect
-              label="SSH Secret"
+              label="SSH Secret (optional)"
               value={form.scpSecretName}
-              onChange={(v) => setForm({ ...form, scpSecretName: v })}
+              onChange={(v) => setForm({ ...form, scpSecretName: v, scpPassword: v ? '' : form.scpPassword })}
               options={sshSecrets.map((s) => s.name)}
               placeholder={sshSecrets.length ? 'Select secret…' : 'No ssh-privatekey Secrets found'}
-              required
             />
+            {!form.scpSecretName && (
+              <label className="field">
+                <span className="field-label">SSH password (temporary)</span>
+                <input
+                  className="compact-input"
+                  type="password"
+                  autoComplete="new-password"
+                  value={form.scpPassword}
+                  onChange={(e) => setForm({ ...form, scpPassword: e.target.value })}
+                  placeholder="Used once; stored as an ephemeral Secret"
+                />
+              </label>
+            )}
             <span className="iface-note">
-              Create with: oc -n {form.namespace || DEFAULT_NS} create secret generic pcap-scp --from-file=ssh-privatekey=PATH_TO_KEY
+              Prefer a Secret: oc -n {form.namespace || DEFAULT_NS} create secret generic pcap-scp --from-file=ssh-privatekey=PATH_TO_KEY
+              {' '}— or enter a temporary password when no Secret exists (lab/bastion only).
             </span>
           </>
         )}

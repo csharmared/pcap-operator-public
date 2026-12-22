@@ -16,9 +16,9 @@ In the dashboard, **above Start capture**, choose:
 |------|--------|----------|
 | **Default** | — | Keep on operator `/artifacts` |
 | **PVC** | PVC name | After upload, copy into that PVC (same namespace) |
-| **SCP / bastion** | host, user, remote dir, SSH Secret | After upload, SCP using Secret `ssh-privatekey` |
+| **SCP / bastion** | host, user, remote dir, SSH Secret **or** temporary password | After upload, SCP using Secret (`ssh-privatekey` and/or `password`) |
 
-Example CR snippet:
+Example CR snippet (Secret preferred):
 
 ```yaml
 spec:
@@ -36,7 +36,13 @@ Create the Secret yourself (do **not** commit keys or host passwords):
 ```bash
 oc -n pcap-system create secret generic pcap-scp \
   --from-file=ssh-privatekey=$HOME/.ssh/id_ed25519
+# or password-only:
+# oc -n pcap-system create secret generic pcap-scp --from-literal=password='…'
 ```
+
+**Temporary password (dashboard):** leave SSH Secret empty and enter a password.
+The API creates an ephemeral Secret labeled `pcap.io/ephemeral-scp=true` and clears
+the password from the PacketCapture CR before it is stored.
 
 ### Operator-wide (Deployment env) — still supported
 

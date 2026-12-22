@@ -43,3 +43,17 @@ func TestValidateSCPRequiresHost(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+func TestValidateSCPPasswordOnly(t *testing.T) {
+	cfg := Config{Export: ExportSCP, SCPHost: "bastion.example.com", SCPPassword: "temp"}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValidateSCPAcceptsPassword(t *testing.T) {
+	cfg := Config{Export: ExportSCP, SCPHost: "bastion.example.com", SCPPassword: "temp"}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}

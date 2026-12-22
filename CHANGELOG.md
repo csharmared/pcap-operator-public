@@ -16,9 +16,18 @@ First release.
 - OperatorHub-ready bundle (icon, relatedImages, OwnNamespace / SingleNamespace)
 - SCC / capture SA applied outside the OLM bundle (InstallPlan-safe)
 
-## [0.2.0-beta.1] — on branch `beta` (not released)
+## [0.2.0-beta.2] — 2026-12-22
 
-Development / testing stream for the **0.2.0** minor release. Ship only after beta soak; keep `master` on **0.1.0** until then.
+- Dashboard **Where to store pcap**: Default / PVC / SCP above Start capture
+- SCP temporary **SSH password** when no Secret exists (ephemeral Secret; not left on the CR)
+- SCP Secret may use `ssh-privatekey` and/or `password`
+- PVC copy Job uses `pcap-capture` SA; skips Job when file already on operator-mounted PVC
+- `hack/install.sh` applies beta PVC + CSV fsGroup by default (`ENABLE_PVC=0` to skip)
+- `hack/cleanup.sh` removes artifact PVC, export Jobs, and ephemeral SCP Secrets
+
+## [0.2.0-beta.1] — on branch `beta`
+
+Development / testing stream for the **0.2.0** minor release.
 
 - Configurable artifact storage: default emptyDir **or** customer PVC/PV ([#2](https://github.com/csharmared/pcap-operator-public/issues/2))
 - Optional remote offload of pcaps via SCP ([#3](https://github.com/csharmared/pcap-operator-public/issues/3))

@@ -31,6 +31,18 @@ echo "==> Cleaning Packet Capture Operator from namespace ${NS}"
 echo "==> Deleting PacketCapture CRs (all namespaces)"
 oc delete packetcaptures.network.pcap.io --all -A --wait=false --ignore-not-found 2>/dev/null || true
 
+echo "==> Removing capture / export Jobs and ephemeral SCP Secrets"
+oc -n "${NS}" delete jobs -l app.kubernetes.io/name=pcap-operator --ignore-not-found --wait=false 2>/dev/null || true
+oc -n "${NS}" delete jobs -l app.kubernetes.io/name=pcap-pvc-export --ignore-not-found --wait=false 2>/dev/null || true
+oc -n "${NS}" delete jobs -l pcap.io/batch --ignore-not-found --wait=false 2>/dev/null || true
+# Jobs named pcap-* left from captures
+oc -n "${NS}" get jobs -o name 2>/dev/null | grep -E 'job.batch/pcap-' | xargs -r oc -n "${NS}" delete --wait=false --ignore-not-found 2>/dev/null || true
+oc -n "${NS}" delete secret -l pcap.io/ephemeral-scp=true --ignore-not-found --wait=false 2>/dev/null || true
+oc -n "${NS}" delete secret pcap-scp pcap-scp-smoke --ignore-not-found --wait=false 2>/dev/null || true
+
+echo "==> Removing artifact PVC (beta storage)"
+oc -n "${NS}" delete pvc pcap-artifacts --ignore-not-found --wait=false 2>/dev/null || true
+
 echo "==> Removing Subscription / InstallPlans / CSV"
 oc -n "${NS}" delete subscription pcap-operator --ignore-not-found --wait=false 2>/dev/null || true
 oc -n "${NS}" delete installplan --all --ignore-not-found --wait=false 2>/dev/null || true

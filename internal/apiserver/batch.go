@@ -330,6 +330,9 @@ func (s *Server) createRoundCaptures(ctx context.Context, batchID string, round 
 		if req.Storage != nil {
 			spec.Storage = req.Storage.DeepCopy()
 		}
+		if err := s.prepareStorageSpec(ctx, ns, name, spec.Storage); err != nil {
+			return names, err
+		}
 		switch t.Type {
 		case "Node":
 			spec.Target = pcapv1alpha1.CaptureTarget{Type: pcapv1alpha1.TargetTypeNode, NodeName: t.NodeName}

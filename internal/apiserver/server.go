@@ -33,6 +33,8 @@ type Server struct {
 	Addr              string
 	CaptureImage      string
 	OperatorNamespace string
+	// ArtifactPVCName is the PVC mounted at ArtifactsDir when backend=pvc (may be empty).
+	ArtifactPVCName string
 	// Exporter optionally copies artifacts off-cluster (SCP). Nil = local only.
 	Exporter artifacts.Exporter
 
@@ -202,6 +204,10 @@ func (s *Server) handleCaptures(w http.ResponseWriter, r *http.Request) {
 		if body.Name == "" {
 			body.Name = fmt.Sprintf("capture-%d", time.Now().UnixNano())
 		}
+		if err := s.prepareStorageSpec(r.Context(), body.Namespace, body.Name, body.Spec.Storage); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		pc := &pcapv1alpha1.PacketCapture{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      body.Name,
@@ -339,11 +345,13 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		case pcapv1alpha1.ArtifactStoragePVC:
 			src := fmt.Sprintf("http://pcap-operator.%s.svc/api/v1/artifacts/%s", s.OperatorNamespace, name)
 			remote, e2 := artifacts.CopyToPVC(r.Context(), s.Client, artifacts.PVCCopyOptions{
-				Namespace: pc.Namespace,
-				PVCName:   store.PVCName,
-				Filename:  name,
-				SourceURL: src,
-				Image:     s.CaptureImage,
+				Namespace:         pc.Namespace,
+				PVCName:           store.PVCName,
+				Filename:          name,
+				SourceURL:         src,
+				Image:             s.CaptureImage,
+				AlreadyMountedPVC: s.ArtifactPVCName,
+				LocalPath:         dst,
 			})
 			if e2 != nil {
 				log.Error(e2, "per-capture pvc export failed", "capture", pc.Name)

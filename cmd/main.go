@@ -110,6 +110,7 @@ func main() {
 		Addr:              apiAddr,
 		CaptureImage:      captureImage,
 		OperatorNamespace: envOr("POD_NAMESPACE", "pcap-system"),
+		ArtifactPVCName:   artCfg.PVCName,
 		Exporter:          exporter,
 	}
 	if err := mgr.Add(api); err != nil {

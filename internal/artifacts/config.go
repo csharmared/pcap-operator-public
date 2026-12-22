@@ -42,7 +42,8 @@ type Config struct {
 	SCPPort       string // default 22
 	SCPRemoteDir  string // remote directory (file lands as RemoteDir/filename)
 	SCPUser       string // optional if not embedded in host
-	SCPPrivateKey string // path to private key file
+	SCPPrivateKey string // path to private key file (optional if SCPPassword set)
+	SCPPassword   string // SSH password (optional if SCPPrivateKey set; lab/temp use)
 	SCPKnownHosts string // optional known_hosts path; empty skips host key check (lab only)
 }
 
@@ -57,7 +58,12 @@ func LoadConfigFromEnv() Config {
 		SCPRemoteDir:  envOr("PCAP_ARTIFACT_SCP_REMOTE_DIR", "/tmp/pcaps"),
 		SCPUser:       os.Getenv("PCAP_ARTIFACT_SCP_USER"),
 		SCPPrivateKey: envOr("PCAP_ARTIFACT_SCP_PRIVATE_KEY", "/var/run/secrets/pcap-scp/ssh-privatekey"),
+		SCPPassword:   os.Getenv("PCAP_ARTIFACT_SCP_PASSWORD"),
 		SCPKnownHosts: os.Getenv("PCAP_ARTIFACT_SCP_KNOWN_HOSTS"),
+	}
+	// Do not default private-key path when password auth is configured.
+	if cfg.SCPPassword != "" && os.Getenv("PCAP_ARTIFACT_SCP_PRIVATE_KEY") == "" {
+		cfg.SCPPrivateKey = ""
 	}
 	if cfg.Backend != StoragePVC {
 		cfg.Backend = StorageEmptyDir
@@ -77,8 +83,8 @@ func (c Config) Validate() error {
 		if strings.TrimSpace(c.SCPHost) == "" {
 			return fmt.Errorf("PCAP_ARTIFACT_EXPORT=scp requires PCAP_ARTIFACT_SCP_HOST")
 		}
-		if strings.TrimSpace(c.SCPPrivateKey) == "" {
-			return fmt.Errorf("PCAP_ARTIFACT_EXPORT=scp requires PCAP_ARTIFACT_SCP_PRIVATE_KEY path")
+		if strings.TrimSpace(c.SCPPrivateKey) == "" && strings.TrimSpace(c.SCPPassword) == "" {
+			return fmt.Errorf("PCAP_ARTIFACT_EXPORT=scp requires a private key path or PCAP_ARTIFACT_SCP_PASSWORD")
 		}
 	}
 	return nil

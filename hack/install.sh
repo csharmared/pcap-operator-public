@@ -13,12 +13,19 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 NS="${PCAP_NAMESPACE:-pcap-system}"
-VERSION="${VERSION:-0.1.0}"
-CSV_NAME="pcap-operator.v${VERSION}"
+# OLM CSV package version stays 0.1.0 until catalogue graduation; product/beta
+# tag comes from VERSION (e.g. 0.2.0-beta.2) for ImageStream tags + messaging.
+CSV_VERSION="${CSV_VERSION:-0.1.0}"
+PRODUCT_VERSION="$(tr -d '[:space:]' < "${ROOT}/VERSION" 2>/dev/null || echo "0.2.0-beta")"
+PRODUCT_VERSION="${PRODUCT_VERSION:-0.2.0-beta}"
+VERSION="${VERSION:-${CSV_VERSION}}"
+CSV_NAME="pcap-operator.v${CSV_VERSION}"
 INTERNAL_REG="image-registry.openshift-image-registry.svc:5000/${NS}"
 # Prefer an immutable install tag so CatalogSource/Subscription never stick on a
 # stale :latest digest from a previous lab build.
-INSTALL_TAG="${INSTALL_TAG:-v${VERSION}-$(date +%s)}"
+INSTALL_TAG="${INSTALL_TAG:-v${PRODUCT_VERSION}-$(date +%s)}"
+ENABLE_PVC="${ENABLE_PVC:-1}"
+PVC_NAME="${PVC_NAME:-pcap-artifacts}"
 IMG_OPERATOR="${IMG_OPERATOR:-${INTERNAL_REG}/pcap-operator:${INSTALL_TAG}}"
 IMG_CAPTURE="${IMG_CAPTURE:-${INTERNAL_REG}/pcap-capture:${INSTALL_TAG}}"
 IMG_CONSOLE_PLUGIN="${IMG_CONSOLE_PLUGIN:-${INTERNAL_REG}/pcap-console-plugin:${INSTALL_TAG}}"
@@ -368,19 +375,73 @@ spec:
 EOF
 fi
 
+# Ensure SA exists (OLM can race after CSV replace) and pin install image on deploy.
+oc -n "${NS}" get sa pcap-operator >/dev/null 2>&1 || oc -n "${NS}" create sa pcap-operator >/dev/null
+oc -n "${NS}" set image deploy/pcap-operator "manager=${IMG_OPERATOR}" 2>/dev/null || true
+oc -n "${NS}" set image deploy/pcap-console-plugin "plugin=${IMG_CONSOLE_PLUGIN}" 2>/dev/null || true
+
+if [[ "${ENABLE_PVC}" == "1" ]]; then
+  echo "==> Beta storage: PVC pcap-artifacts + CSV volume/fsGroup patch"
+  if [[ "${NS}" == "pcap-system" ]]; then
+    oc apply -f "${ROOT}/config/storage/pvc.yaml" || true
+  else
+    sed "s|pcap-system|${NS}|g" "${ROOT}/config/storage/pvc.yaml" | oc apply -f - || true
+  fi
+  if oc -n "${NS}" get csv "${CSV_NAME}" >/dev/null 2>&1; then
+    oc -n "${NS}" get csv "${CSV_NAME}" -o json > "${STAGE}/csv.json"
+    python3 - "${STAGE}/csv.json" "${IMG_OPERATOR}" <<'PY'
+import json, sys
+from pathlib import Path
+csv = json.loads(Path(sys.argv[1]).read_text())
+img = sys.argv[2]
+pod = csv["spec"]["install"]["spec"]["deployments"][0]["spec"]["template"]["spec"]
+for c in pod["containers"]:
+    if c.get("name") == "manager":
+        c["image"] = img
+        env = {e["name"]: e for e in (c.get("env") or [])}
+        env["PCAP_ARTIFACT_STORAGE"] = {"name": "PCAP_ARTIFACT_STORAGE", "value": "pvc"}
+        env["PCAP_ARTIFACT_PVC_NAME"] = {"name": "PCAP_ARTIFACT_PVC_NAME", "value": "pcap-artifacts"}
+        env.setdefault("PCAP_ARTIFACT_EXPORT", {"name": "PCAP_ARTIFACT_EXPORT", "value": "none"})
+        c["env"] = list(env.values())
+vols = []
+for v in pod.get("volumes") or []:
+    if v.get("name") == "artifacts":
+        vols.append({"name": "artifacts", "persistentVolumeClaim": {"claimName": "pcap-artifacts"}})
+    else:
+        vols.append(v)
+if not any(v.get("name") == "artifacts" for v in vols):
+    vols.append({"name": "artifacts", "persistentVolumeClaim": {"claimName": "pcap-artifacts"}})
+pod["volumes"] = vols
+sc = pod.setdefault("securityContext", {})
+sc["fsGroup"] = 0
+sc["fsGroupChangePolicy"] = "OnRootMismatch"
+Path(sys.argv[1]).write_text(json.dumps(csv))
+print("    patched CSV for PVC artifacts")
+PY
+    oc -n "${NS}" replace -f "${STAGE}/csv.json"
+    sleep 5
+    oc -n "${NS}" set image deploy/pcap-operator "manager=${IMG_OPERATOR}" 2>/dev/null || true
+    oc -n "${NS}" rollout status deploy/pcap-operator --timeout=180s || true
+  fi
+fi
+
 echo
 echo "============================================================"
 echo " Packet Capture Operator installed (Subscription)"
 echo "============================================================"
+echo " Display version      : ${PRODUCT_VERSION}"
+echo " Install tag          : ${INSTALL_TAG}"
 echo " Subscription         : pcap-operator (${NS})"
 echo " CatalogSource        : pcap-operator-catalog (openshift-marketplace)"
 echo " Channel              : alpha"
 echo " CSV                  : ${CSV_NAME}"
+echo " Artifact PVC         : $([ "${ENABLE_PVC}" = "1" ] && echo enabled || echo skipped)"
 echo " Dashboard            : https://${ROUTE_HOST:-<pending>}"
 echo " Console              : Networking → Packet Capture"
 echo
 echo " Verify:"
-echo "   oc -n ${NS} get subscription,csv,installplan"
+echo "   oc -n ${NS} get subscription,csv,installplan,pvc"
 echo "   oc -n openshift-marketplace get catalogsource pcap-operator-catalog"
-echo " Catalogue docs: docs/CATALOG.md"
+echo "   oc -n ${NS} logs deploy/pcap-operator | grep 'artifact storage'"
+echo " Catalogue docs: docs/CATALOG.md  Storage: docs/STORAGE.md"
 echo "============================================================"

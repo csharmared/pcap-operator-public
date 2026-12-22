@@ -22,33 +22,8 @@ func ResolveExporter(ctx context.Context, c client.Client, ns string, store *pca
 	}
 	switch store.Type {
 	case pcapv1alpha1.ArtifactStorageSCP:
-		if store.SCP == nil || store.SCP.SecretName == "" || store.SCP.Host == "" {
-			return nil, fmt.Errorf("storage.scp requires host and secretName")
-		}
-		sec := &corev1.Secret{}
-		if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: store.SCP.SecretName}, sec); err != nil {
-			return nil, fmt.Errorf("load scp secret %s/%s: %w", ns, store.SCP.SecretName, err)
-		}
-		keyBytes := sec.Data["ssh-privatekey"]
-		if len(keyBytes) == 0 {
-			return nil, fmt.Errorf("secret %s missing ssh-privatekey data key", store.SCP.SecretName)
-		}
-		dir, err := os.MkdirTemp("", "pcap-scp-*")
-		if err != nil {
-			return nil, err
-		}
-		keyPath := filepath.Join(dir, "ssh-privatekey")
-		if err := os.WriteFile(keyPath, keyBytes, 0o600); err != nil {
-			_ = os.RemoveAll(dir)
-			return nil, err
-		}
-		khPath := ""
-		if kh, ok := sec.Data["known_hosts"]; ok && len(kh) > 0 {
-			khPath = filepath.Join(dir, "known_hosts")
-			if err := os.WriteFile(khPath, kh, 0o600); err != nil {
-				_ = os.RemoveAll(dir)
-				return nil, err
-			}
+		if store.SCP == nil || store.SCP.Host == "" {
+			return nil, fmt.Errorf("storage.scp requires host")
 		}
 		port := "22"
 		if store.SCP.Port > 0 {
@@ -59,20 +34,60 @@ func ResolveExporter(ctx context.Context, c client.Client, ns string, store *pca
 			remote = "/tmp/pcaps"
 		}
 		cfg := Config{
-			Export:        ExportSCP,
-			SCPHost:       store.SCP.Host,
-			SCPUser:       store.SCP.User,
-			SCPPort:       port,
-			SCPRemoteDir:  remote,
-			SCPPrivateKey: keyPath,
-			SCPKnownHosts: khPath,
+			Export:       ExportSCP,
+			SCPHost:      store.SCP.Host,
+			SCPUser:      store.SCP.User,
+			SCPPort:      port,
+			SCPRemoteDir: remote,
 		}
-		exp, err := NewExporter(cfg)
-		if err != nil {
-			_ = os.RemoveAll(dir)
-			return nil, err
+
+		// Prefer Secret credentials; fall back to inline password (API materializes Secrets).
+		if store.SCP.SecretName != "" {
+			sec := &corev1.Secret{}
+			if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: store.SCP.SecretName}, sec); err != nil {
+				return nil, fmt.Errorf("load scp secret %s/%s: %w", ns, store.SCP.SecretName, err)
+			}
+			keyBytes := sec.Data["ssh-privatekey"]
+			pwBytes := sec.Data["password"]
+			if len(keyBytes) == 0 && len(pwBytes) == 0 {
+				return nil, fmt.Errorf("secret %s needs ssh-privatekey and/or password data keys", store.SCP.SecretName)
+			}
+			dir, err := os.MkdirTemp("", "pcap-scp-*")
+			if err != nil {
+				return nil, err
+			}
+			if len(keyBytes) > 0 {
+				keyPath := filepath.Join(dir, "ssh-privatekey")
+				if err := os.WriteFile(keyPath, keyBytes, 0o600); err != nil {
+					_ = os.RemoveAll(dir)
+					return nil, err
+				}
+				cfg.SCPPrivateKey = keyPath
+			}
+			if len(pwBytes) > 0 {
+				cfg.SCPPassword = string(pwBytes)
+			}
+			if kh, ok := sec.Data["known_hosts"]; ok && len(kh) > 0 {
+				khPath := filepath.Join(dir, "known_hosts")
+				if err := os.WriteFile(khPath, kh, 0o600); err != nil {
+					_ = os.RemoveAll(dir)
+					return nil, err
+				}
+				cfg.SCPKnownHosts = khPath
+			}
+			exp, err := NewExporter(cfg)
+			if err != nil {
+				_ = os.RemoveAll(dir)
+				return nil, err
+			}
+			return &tempKeyExporter{Exporter: exp, cleanup: dir}, nil
 		}
-		return &tempKeyExporter{Exporter: exp, cleanup: dir}, nil
+
+		if pw := strings.TrimSpace(store.SCP.Password); pw != "" {
+			cfg.SCPPassword = pw
+			return NewExporter(cfg)
+		}
+		return nil, fmt.Errorf("storage.scp requires secretName or password")
 	case pcapv1alpha1.ArtifactStoragePVC:
 		return nil, fmt.Errorf("pvc export is handled by the API server job path")
 	default:

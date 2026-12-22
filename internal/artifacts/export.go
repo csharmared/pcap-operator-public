@@ -52,13 +52,9 @@ func newSCPExporter(cfg Config) (*scpExporter, error) {
 func (e *scpExporter) Method() ExportMethod { return ExportSCP }
 
 func (e *scpExporter) Export(ctx context.Context, localFile, remoteName string) (string, error) {
-	keyPEM, err := os.ReadFile(e.cfg.SCPPrivateKey)
+	auth, err := buildSSHAuth(e.cfg)
 	if err != nil {
-		return "", fmt.Errorf("read scp private key: %w", err)
-	}
-	signer, err := ssh.ParsePrivateKey(keyPEM)
-	if err != nil {
-		return "", fmt.Errorf("parse scp private key: %w", err)
+		return "", err
 	}
 
 	user, host := splitUserHost(e.cfg.SCPUser, e.cfg.SCPHost)
@@ -78,7 +74,7 @@ func (e *scpExporter) Export(ctx context.Context, localFile, remoteName string) 
 	addr := net.JoinHostPort(host, e.cfg.SCPPort)
 	clientCfg := &ssh.ClientConfig{
 		User:            user,
-		Auth:            []ssh.AuthMethod{ssh.PublicKeys(signer)},
+		Auth:            auth,
 		HostKeyCallback: hostKeyCallback,
 		Timeout:         30 * time.Second,
 	}
@@ -148,6 +144,28 @@ func (e *scpExporter) Export(ctx context.Context, localFile, remoteName string) 
 		return "", fmt.Errorf("scp wait: %w", err)
 	}
 	return fmt.Sprintf("%s@%s:%s", user, host, remotePath), nil
+}
+
+func buildSSHAuth(cfg Config) ([]ssh.AuthMethod, error) {
+	var auth []ssh.AuthMethod
+	if pw := strings.TrimSpace(cfg.SCPPassword); pw != "" {
+		auth = append(auth, ssh.Password(pw))
+	}
+	if keyPath := strings.TrimSpace(cfg.SCPPrivateKey); keyPath != "" {
+		keyPEM, err := os.ReadFile(keyPath)
+		if err != nil {
+			return nil, fmt.Errorf("read scp private key: %w", err)
+		}
+		signer, err := ssh.ParsePrivateKey(keyPEM)
+		if err != nil {
+			return nil, fmt.Errorf("parse scp private key: %w", err)
+		}
+		auth = append(auth, ssh.PublicKeys(signer))
+	}
+	if len(auth) == 0 {
+		return nil, fmt.Errorf("scp requires a private key or password")
+	}
+	return auth, nil
 }
 
 func splitUserHost(user, hostField string) (string, string) {

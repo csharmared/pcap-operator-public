@@ -100,7 +100,9 @@ type ArtifactStorageSpec struct {
 }
 
 // ArtifactSCPSpec copies the pcap to a remote host over SCP.
-// Credentials come from SecretName (keys: ssh-privatekey, optional known_hosts).
+// Prefer SecretName (keys: ssh-privatekey and/or password, optional known_hosts).
+// Password may be sent via the dashboard API for temporary access; the API
+// materializes an ephemeral Secret and clears Password before persisting the CR.
 type ArtifactSCPSpec struct {
 	Host string `json:"host"`
 	// +optional
@@ -110,8 +112,13 @@ type ArtifactSCPSpec struct {
 	// RemoteDir is the destination directory on the remote host.
 	// +optional
 	RemoteDir string `json:"remoteDir,omitempty"`
-	// SecretName references a Secret in the capture namespace.
-	SecretName string `json:"secretName"`
+	// SecretName references a Secret in the capture namespace (ssh-privatekey and/or password).
+	// +optional
+	SecretName string `json:"secretName,omitempty"`
+	// Password is API-only temporary SSH auth when SecretName is empty.
+	// Never leave this set on a persisted CR — the dashboard strips it.
+	// +optional
+	Password string `json:"password,omitempty"`
 }
 
 // CaptureTarget identifies a node or pod.
