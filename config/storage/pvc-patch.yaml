@@ -1,0 +1,21 @@
+# Strategic merge patch: replace emptyDir with PVC for artifacts.
+#   oc -n pcap-system patch deploy/pcap-operator --patch-file config/storage/pvc-patch.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pcap-operator
+  namespace: pcap-system
+spec:
+  template:
+    spec:
+      containers:
+        - name: manager
+          env:
+            - name: PCAP_ARTIFACT_STORAGE
+              value: pvc
+            - name: PCAP_ARTIFACT_PVC_NAME
+              value: pcap-artifacts
+      volumes:
+        - name: artifacts
+          persistentVolumeClaim:
+            claimName: pcap-artifacts

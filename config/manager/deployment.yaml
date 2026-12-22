@@ -39,6 +39,12 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
+            # 0.2.0-beta artifact storage (override for PVC / SCP — see docs/STORAGE.md)
+            - name: PCAP_ARTIFACT_STORAGE
+              value: emptyDir
+            - name: PCAP_ARTIFACT_EXPORT
+              value: none
+
           ports:
             - name: api
               containerPort: 8443
@@ -95,3 +101,7 @@ metadata:
   namespace: pcap-system
 data:
   downloadBaseURL: ""
+  # 0.2.0-beta — mirrored into Deployment env by installers / patches as needed
+  artifactStorage: emptyDir
+  artifactExport: none
+

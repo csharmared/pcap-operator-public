@@ -1,0 +1,70 @@
+# Artifact storage (0.2.0-beta)
+
+> Develop and test on the **`beta`** branch. Do not rely on this for production until
+> it graduates to a tagged **0.2.0** on `master`.
+
+Captures still upload to the operator’s `--artifacts-dir` (default `/artifacts`).
+What backs that directory, and whether files are also copied remotely, is configurable.
+
+## Options
+
+| Mode | Env | Behavior |
+|------|-----|----------|
+| **Default** | `PCAP_ARTIFACT_STORAGE=emptyDir` (or unset) | Ephemeral volume on the operator pod (current 0.1.0 behavior) |
+| **PVC / PV** | `PCAP_ARTIFACT_STORAGE=pvc` + `PCAP_ARTIFACT_PVC_NAME` | Durable volume for larger pcaps; survives pod restart |
+| **SCP export** | `PCAP_ARTIFACT_EXPORT=scp` + SCP env | After upload, copy file to `user@host:remoteDir` (e.g. bastion) |
+
+PVC and SCP can be combined: store on PVC, also offload to bastion.
+
+## PVC setup
+
+```bash
+# On beta build / lab cluster
+oc apply -f config/storage/pvc.yaml
+# edit storageClassName / size as needed, then:
+oc -n pcap-system patch deploy/pcap-operator --patch-file config/storage/pvc-patch.yaml
+oc -n pcap-system rollout status deploy/pcap-operator
+```
+
+Verify:
+
+```bash
+oc -n pcap-system exec deploy/pcap-operator -- df -h /artifacts
+oc -n pcap-system logs deploy/pcap-operator | grep 'artifact storage'
+```
+
+## SCP to bastion
+
+```bash
+oc -n pcap-system create secret generic pcap-scp \
+  --from-file=ssh-privatekey=$HOME/.ssh/id_rsa \
+  --from-file=known_hosts=$HOME/.ssh/known_hosts   # recommended
+
+# Mount Secret at /var/run/secrets/pcap-scp and set:
+#   PCAP_ARTIFACT_EXPORT=scp
+#   PCAP_ARTIFACT_SCP_HOST=<bastion>
+#   PCAP_ARTIFACT_SCP_USER=<user>
+#   PCAP_ARTIFACT_SCP_REMOTE_DIR=/var/tmp/pcaps
+#   PCAP_ARTIFACT_SCP_PRIVATE_KEY=/var/run/secrets/pcap-scp/ssh-privatekey
+#   PCAP_ARTIFACT_SCP_KNOWN_HOSTS=/var/run/secrets/pcap-scp/known_hosts
+```
+
+See `config/storage/scp-secret.example.yaml`.
+
+Without `known_hosts`, the client uses insecure host-key mode (lab only).
+
+Upload API response may include `exportedTo` or `exportError`. Local download still uses the operator path.
+
+## Code
+
+| Piece | Path |
+|-------|------|
+| Config / validation | `internal/artifacts/config.go` |
+| SCP exporter | `internal/artifacts/export.go` |
+| Upload hook | `internal/apiserver/server.go` → `handleUpload` |
+| Boot wiring | `cmd/main.go` |
+
+## Tracking
+
+- https://github.com/csharmared/pcap-operator-public/issues/2 — PVC/default storage
+- https://github.com/csharmared/pcap-operator-public/issues/3 — remote SCP

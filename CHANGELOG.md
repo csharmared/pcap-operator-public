@@ -16,10 +16,16 @@ First release.
 - OperatorHub-ready bundle (icon, relatedImages, OwnNamespace / SingleNamespace)
 - SCC / capture SA applied outside the OLM bundle (InstallPlan-safe)
 
-## Unreleased (targets 0.2.0)
+## [0.2.0-beta.1] — on branch `beta` (not released)
+
+Development / testing stream for the **0.2.0** minor release. Ship only after beta soak; keep `master` on **0.1.0** until then.
 
 - Configurable artifact storage: default emptyDir **or** customer PVC/PV ([#2](https://github.com/csharmared/pcap-operator-public/issues/2))
-- Optional remote offload of pcaps (e.g. SCP to bastion) ([#3](https://github.com/csharmared/pcap-operator-public/issues/3))
+- Optional remote offload of pcaps via SCP ([#3](https://github.com/csharmared/pcap-operator-public/issues/3))
+- Docs: `docs/STORAGE.md`, samples under `config/storage/`
+
+## Unreleased (after 0.2.0)
+
 - Publish public registry images and land Community Operators catalog PR
 - Channel graduation (`alpha` → `stable`) once catalogue CI is green
-- Further operator / UI improvements after 0.1.0
+- Further operator / UI improvements

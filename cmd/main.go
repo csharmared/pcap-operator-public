@@ -17,6 +17,7 @@ import (
 
 	pcapv1alpha1 "github.com/pcap-lab/pcap-operator/api/v1alpha1"
 	"github.com/pcap-lab/pcap-operator/internal/apiserver"
+	"github.com/pcap-lab/pcap-operator/internal/artifacts"
 	"github.com/pcap-lab/pcap-operator/internal/controller"
 )
 
@@ -84,6 +85,23 @@ func main() {
 		os.Exit(1)
 	}
 
+	artCfg := artifacts.LoadConfigFromEnv()
+	if err := artCfg.Validate(); err != nil {
+		setupLog.Error(err, "artifact storage/export config invalid")
+		os.Exit(1)
+	}
+	exporter, err := artifacts.NewExporter(artCfg)
+	if err != nil {
+		setupLog.Error(err, "unable to configure artifact exporter")
+		os.Exit(1)
+	}
+	setupLog.Info("artifact storage",
+		"backend", artCfg.Backend,
+		"pvc", artCfg.PVCName,
+		"dir", artifactsDir,
+		"export", artCfg.Export,
+	)
+
 	api := &apiserver.Server{
 		Client:            mgr.GetClient(),
 		Kube:              kube,
@@ -92,6 +110,7 @@ func main() {
 		Addr:              apiAddr,
 		CaptureImage:      captureImage,
 		OperatorNamespace: envOr("POD_NAMESPACE", "pcap-system"),
+		Exporter:          exporter,
 	}
 	if err := mgr.Add(api); err != nil {
 		setupLog.Error(err, "unable to add API server")

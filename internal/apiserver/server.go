@@ -19,6 +19,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	pcapv1alpha1 "github.com/pcap-lab/pcap-operator/api/v1alpha1"
+	"github.com/pcap-lab/pcap-operator/internal/artifacts"
 )
 
 var log = ctrl.Log.WithName("apiserver")
@@ -32,6 +33,8 @@ type Server struct {
 	Addr              string
 	CaptureImage      string
 	OperatorNamespace string
+	// Exporter optionally copies artifacts off-cluster (SCP). Nil = local only.
+	Exporter artifacts.Exporter
 
 	batches *batchStore
 }
@@ -308,7 +311,21 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Info("artifact uploaded", "filename", name, "bytes", n)
-	writeJSON(w, http.StatusOK, map[string]any{"filename": name, "bytes": n})
+
+	resp := map[string]any{"filename": name, "bytes": n}
+	if s.Exporter != nil && s.Exporter.Method() != artifacts.ExportNone {
+		remote, expErr := s.Exporter.Export(r.Context(), dst, name)
+		if expErr != nil {
+			log.Error(expErr, "artifact remote export failed", "filename", name, "method", s.Exporter.Method())
+			resp["exportError"] = expErr.Error()
+			resp["exportMethod"] = string(s.Exporter.Method())
+		} else {
+			log.Info("artifact exported", "filename", name, "remote", remote, "method", s.Exporter.Method())
+			resp["exportedTo"] = remote
+			resp["exportMethod"] = string(s.Exporter.Method())
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func nodeRoles(n *corev1.Node) []string {

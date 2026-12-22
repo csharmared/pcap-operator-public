@@ -1,0 +1,34 @@
+# Optional PVC for durable / larger pcap storage (0.2.0-beta).
+# 1. Create this claim (edit storageClassName / size for your cluster).
+# 2. Patch the operator Deployment to mount it (see pvc-patch.yaml).
+# 3. Set env PCAP_ARTIFACT_STORAGE=pvc and PCAP_ARTIFACT_PVC_NAME=pcap-artifacts.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pcap-artifacts
+  namespace: pcap-system
+  labels:
+    app.kubernetes.io/name: pcap-operator
+    app.kubernetes.io/component: artifacts
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 50Gi
+  # storageClassName: gp3   # set for your cloud / cluster
+---
+# Example: bind a pre-provisioned PV instead of dynamic provisioning.
+# Uncomment and adjust if you manage PVs yourself.
+# apiVersion: v1
+# kind: PersistentVolume
+# metadata:
+#   name: pcap-artifacts-pv
+# spec:
+#   capacity:
+#     storage: 50Gi
+#   accessModes: ["ReadWriteOnce"]
+#   persistentVolumeReclaimPolicy: Retain
+#   claimRef:
+#     namespace: pcap-system
+#     name: pcap-artifacts
