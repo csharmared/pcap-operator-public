@@ -18,6 +18,8 @@ First release.
 
 ## Unreleased (targets 0.2.0)
 
+- Configurable artifact storage: default emptyDir **or** customer PVC/PV ([#2](https://github.com/csharmared/pcap-operator-public/issues/2))
+- Optional remote offload of pcaps (e.g. SCP to bastion) ([#3](https://github.com/csharmared/pcap-operator-public/issues/3))
 - Publish public registry images and land Community Operators catalog PR
 - Channel graduation (`alpha` → `stable`) once catalogue CI is green
 - Further operator / UI improvements after 0.1.0
