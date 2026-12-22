@@ -26,6 +26,14 @@ oc -n pcap-system patch deploy/pcap-operator --patch-file config/storage/pvc-pat
 oc -n pcap-system rollout status deploy/pcap-operator
 ```
 
+**OLM note:** If the operator Deployment is owned by a CSV, patch the **CSV**
+deployment spec (volume + env), not only the Deployment — OLM will otherwise
+revert to `emptyDir`.
+
+**Permissions:** the manager runs as UID `65532`. Set pod `securityContext.fsGroup: 0`
+(or an initContainer `chmod`) so the PVC is group-writable. Without that, uploads
+fail with `permission denied` on `/artifacts`.
+
 Verify:
 
 ```bash
