@@ -21,4 +21,7 @@ ui/console-plugin/node_modules/
 ui/standalone/dist/
 ui/standalone/node_modules/
 .vscode/
+.cursorignore
+.cursorindexingignore
+docs/vendor/
 assets/pcap-operator-icon.b64

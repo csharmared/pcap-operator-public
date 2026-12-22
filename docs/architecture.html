@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Packet Capture Operator — Architecture</title>
+<script>
+  (function () {
+    function boot() {
+      if (window.mermaid) {
+        mermaid.initialize({ startOnLoad: true, theme: 'neutral', securityLevel: 'loose' });
+      }
+    }
+    var local = document.createElement('script');
+    local.src = 'vendor/mermaid.min.js';
+    local.onload = boot;
+    local.onerror = function () {
+      var cdn = document.createElement('script');
+      cdn.src = 'https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js';
+      cdn.onload = boot;
+      document.head.appendChild(cdn);
+    };
+    document.head.appendChild(local);
+  })();
+</script>
+<style>
+  :root { color-scheme: light; }
+  body {
+    font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    line-height: 1.45;
+    color: #1a1a1a;
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 24px 32px 48px;
+    font-size: 11.5pt;
+  }
+  h1 { font-size: 22pt; margin: 0 0 8px; border-bottom: 2px solid #333; padding-bottom: 8px; }
+  h2 { font-size: 14pt; margin-top: 28px; border-bottom: 1px solid #999; padding-bottom: 4px; page-break-after: avoid; }
+  h3 { font-size: 12pt; margin-top: 18px; page-break-after: avoid; }
+  p, li { orphans: 3; widows: 3; }
+  table { border-collapse: collapse; width: 100%; margin: 10px 0 16px; font-size: 10pt; page-break-inside: avoid; }
+  th, td { border: 1px solid #bbb; padding: 6px 8px; text-align: left; vertical-align: top; }
+  th { background: #f0f0f0; }
+  code, .mono { font-family: ui-monospace, "SF Mono", Consolas, monospace; font-size: 9.5pt; }
+  pre {
+    background: #f6f6f6; border: 1px solid #ddd; padding: 10px 12px;
+    overflow: hidden; font-size: 8.5pt; page-break-inside: avoid;
+  }
+  .mermaid { margin: 14px 0; page-break-inside: avoid; text-align: center; }
+  .meta { color: #555; font-size: 10pt; margin-bottom: 20px; }
+  .note { background: #fff8e6; border-left: 4px solid #e6a800; padding: 8px 12px; margin: 12px 0; }
+  @page { margin: 14mm 12mm; }
+  @media print {
+    body { padding: 0; max-width: none; }
+    a { color: inherit; text-decoration: none; }
+  }
+</style>
+</head>
+<body>
+  <h1>Packet Capture Operator — Architecture &amp; Code Guide</h1>
+  <p class="meta"><strong>Version 0.1.0</strong> · Capture, storage, download, API/UI, and source map</p>
+
+  <h2>1. What the operator does</h2>
+  <p>
+    Runs on OpenShift. Admins capture traffic on a <strong>Node</strong> or <strong>Pod</strong>
+    via a <code>PacketCapture</code> CR, the dashboard, or the Console plugin.
+  </p>
+  <p>Pipeline: <code>Validate → Schedule → Capture → Upload → Ready</code></p>
+  <table>
+    <tr><th>Step</th><th>Meaning</th></tr>
+    <tr><td>Validate</td><td>Resolve target to a node name</td></tr>
+    <tr><td>Schedule</td><td>Create privileged capture Job on that node</td></tr>
+    <tr><td>Capture</td><td>Job runs tcpdump (host or pod netns)</td></tr>
+    <tr><td>Upload</td><td>Job HTTP-PUTs the .pcap to the operator</td></tr>
+    <tr><td>Ready</td><td>File on operator disk; download API available</td></tr>
+  </table>
+
+  <h2>2. High-level component map</h2>
+  <div class="mermaid">
+flowchart TB
+  subgraph Users
+    UI[Dashboard UI]
+    CP[Console plugin]
+    OC[oc / CR]
+  end
+  subgraph OperatorPod[Operator pod]
+    MAIN[cmd/main.go]
+    CTRL[Controller]
+    API[HTTP API]
+    DISK["/artifacts emptyDir"]
+    MAIN --> CTRL
+    MAIN --> API
+    API --- DISK
+  end
+  subgraph CaptureNode[Capture node]
+    JOB[Capture Job]
+    TD[tcpdump]
+    JOB --> TD
+  end
+  UI --> API
+  CP --> API
+  OC --> CTRL
+  API -->|create CR| CTRL
+  CTRL -->|create Job| JOB
+  JOB -->|PUT upload| API
+  UI -->|GET download| API
+  </div>
+
+  <h2>3. Data path: capture → store → download</h2>
+  <div class="mermaid">
+sequenceDiagram
+  participant U as User / UI
+  participant API as Operator API
+  participant C as Controller
+  participant J as Capture Job
+  participant D as /artifacts emptyDir
+  U->>API: POST /api/v1/captures
+  API->>C: PacketCapture CR
+  C->>C: Validate + filename
+  C->>J: Create Job on node
+  J->>J: tcpdump to local file
+  J->>API: PUT /api/v1/upload/file.pcap
+  API->>D: Persist under ArtifactsDir
+  J-->>C: Job Succeeded
+  C->>C: Phase Succeeded + downloadURL
+  U->>API: GET .../download
+  API->>D: Open filename
+  API-->>U: Stream attachment
+  </div>
+
+  <h3>Where data lives</h3>
+  <table>
+    <tr><th>Stage</th><th>Location</th><th>Persistence</th></tr>
+    <tr><td>During capture</td><td>Job <code>/artifacts</code> on <strong>capture</strong> node</td><td>Temporary</td></tr>
+    <tr><td>After upload</td><td>Operator <code>/artifacts</code> emptyDir on <strong>operator</strong> node</td><td>Ephemeral</td></tr>
+    <tr><td>Metadata</td><td>CR <code>status.filename</code> / artifacts</td><td>etcd</td></tr>
+    <tr><td>Download</td><td><code>/api/v1/captures/{ns}/{name}/download</code></td><td>Streams from disk</td></tr>
+  </table>
+  <div class="note">
+    Final storage is <strong>not</strong> a PVC and not necessarily on the capture node.
+    It is local to the operator pod (<code>emptyDir</code>, sizeLimit 10Gi by default).
+  </div>
+
+  <h2>4. Single PacketCapture lifecycle</h2>
+  <div class="mermaid">
+stateDiagram-v2
+  [*] --> Pending: CR created
+  Pending --> Running: Job created
+  Running --> Succeeded: Job OK + uploaded
+  Running --> Failed: error
+  Succeeded --> [*]
+  Failed --> [*]
+  </div>
+  <ol>
+    <li><code>resolveNode</code> — Node or Pod → nodeName</li>
+    <li>Set <code>status.filename</code> via <code>BuildFilename</code>; init pipeline</li>
+    <li><code>ensureJob</code> → <code>NewCaptureJob</code></li>
+    <li>Poll Job (requeue 5s); on success mark Upload/Ready</li>
+  </ol>
+
+  <h2>5. Simultaneous &amp; rolling batches</h2>
+  <div class="mermaid">
+flowchart TD
+  UI[UI Simultaneous / Rolling] --> BAPI[POST /api/v1/batches]
+  BAPI --> SESS[BatchSession]
+  SESS --> R1[createRoundCaptures]
+  R1 --> CRS[N PacketCapture CRs]
+  CRS --> CTRL[Controller + Jobs]
+  CTRL --> WAIT[waitCaptures]
+  WAIT --> ANALYZE{Rolling match?}
+  ANALYZE -->|match / not rolling| DONE[Succeeded]
+  ANALYZE -->|no match| PRUNE[pruneRound]
+  PRUNE --> NEXT{more rounds?}
+  NEXT -->|yes| R1
+  NEXT -->|no| FAIL[Done / no match]
+  </div>
+
+  <h2>6. HTTP API</h2>
+  <table>
+    <tr><th>Method</th><th>Path</th><th>Handler / file</th></tr>
+    <tr><td>GET</td><td><code>/api/v1/health</code></td><td><code>handleHealth</code> · server.go</td></tr>
+    <tr><td>GET</td><td><code>/api/v1/nodes</code></td><td><code>handleNodes</code></td></tr>
+    <tr><td>GET</td><td><code>/api/v1/namespaces</code></td><td><code>handleNamespaces</code></td></tr>
+    <tr><td>GET</td><td><code>/api/v1/namespaces/{ns}/pods</code></td><td><code>handleNamespaceSub</code></td></tr>
+    <tr><td>GET</td><td><code>.../interfaces</code></td><td><code>ifaces.go</code></td></tr>
+    <tr><td>GET/POST</td><td><code>/api/v1/captures</code></td><td><code>handleCaptures</code></td></tr>
+    <tr><td>GET</td><td><code>.../download</code></td><td><code>serveDownload</code></td></tr>
+    <tr><td>PUT</td><td><code>/api/v1/upload/{file}</code></td><td><code>handleUpload</code></td></tr>
+    <tr><td>GET/POST</td><td><code>/api/v1/batches</code></td><td><code>batch.go</code></td></tr>
+  </table>
+
+  <h2>7. Capture Job</h2>
+  <div class="mermaid">
+flowchart LR
+  ENV[Job env] --> ENT[entrypoint.sh]
+  ENT -->|Node| HN[hostNetwork tcpdump]
+  ENT -->|Pod| NS[nsenter tcpdump]
+  HN --> FILE[local pcap]
+  NS --> FILE
+  FILE --> PUT[PUT to operator]
+  </div>
+  <p>Filename: <code>&lt;node&gt;_&lt;pod&gt;_&lt;ns&gt;_&lt;timestamp&gt;_&lt;node|pod&gt;.pcap</code></p>
+
+  <h2>8. Code map</h2>
+  <h3>Entry &amp; types</h3>
+  <table>
+    <tr><th>Symbol</th><th>File</th><th>Role</th></tr>
+    <tr><td><code>main</code></td><td><code>cmd/main.go</code></td><td>Manager + API startup</td></tr>
+    <tr><td><code>PacketCapture*</code></td><td><code>api/v1alpha1/packetcapture_types.go</code></td><td>CRD schema</td></tr>
+  </table>
+  <h3>Controller</h3>
+  <table>
+    <tr><th>Function</th><th>File</th><th>Role</th></tr>
+    <tr><td><code>Reconcile</code></td><td><code>internal/controller/packetcapture_controller.go</code></td><td>Lifecycle</td></tr>
+    <tr><td><code>resolveNode</code></td><td>same</td><td>Target → node</td></tr>
+    <tr><td><code>ensureJob</code></td><td>same</td><td>Create Job</td></tr>
+    <tr><td><code>setStep</code> / <code>initialPipeline</code></td><td>same</td><td>UI pipeline</td></tr>
+  </table>
+  <h3>Capture helpers</h3>
+  <table>
+    <tr><th>Function</th><th>File</th><th>Role</th></tr>
+    <tr><td><code>NewCaptureJob</code></td><td><code>internal/capture/job.go</code></td><td>Job spec</td></tr>
+    <tr><td><code>BuildFilename</code></td><td><code>internal/capture/filename.go</code></td><td>Naming</td></tr>
+    <tr><td>entrypoint</td><td><code>capture-image/entrypoint.sh</code></td><td>tcpdump + upload</td></tr>
+  </table>
+  <h3>API server</h3>
+  <table>
+    <tr><th>Function</th><th>File</th><th>Role</th></tr>
+    <tr><td><code>serveDownload</code> / <code>handleUpload</code></td><td><code>internal/apiserver/server.go</code></td><td>Store &amp; stream</td></tr>
+    <tr><td><code>runBatch</code> / <code>createRoundCaptures</code></td><td><code>internal/apiserver/batch.go</code></td><td>Multi-target</td></tr>
+    <tr><td><code>discoverInterfaces</code></td><td><code>internal/apiserver/ifaces.go</code></td><td>Iface picker</td></tr>
+    <tr><td><code>pcapContainsIP</code></td><td><code>internal/apiserver/pcap_analyze.go</code></td><td>Rolling match</td></tr>
+  </table>
+  <h3>UI &amp; ops</h3>
+  <table>
+    <tr><th>Piece</th><th>Path</th></tr>
+    <tr><td>Dashboard</td><td><code>ui/standalone/src/App.jsx</code>, <code>api.js</code></td></tr>
+    <tr><td>Console plugin</td><td><code>ui/console-plugin/</code></td></tr>
+    <tr><td>Operator deploy / emptyDir</td><td><code>config/manager/deployment.yaml</code></td></tr>
+    <tr><td>Install / cleanup</td><td><code>hack/install.sh</code>, <code>hack/cleanup.sh</code></td></tr>
+  </table>
+
+  <h2>9. Operational notes</h2>
+  <ul>
+    <li>Artifacts are ephemeral; use a PVC on <code>/artifacts</code> for durability.</li>
+    <li>Default Deployment is 1 replica — files live only on that pod.</li>
+    <li>UI is baked into the operator image; rebuild after UI changes.</li>
+    <li>Capture Jobs need SCC <code>pcap-capture</code>.</li>
+  </ul>
+
+  <h2>10. Runtime file tree</h2>
+  <pre>cmd/main.go
+api/v1alpha1/packetcapture_types.go
+internal/controller/packetcapture_controller.go
+internal/capture/{job.go,filename.go}
+internal/apiserver/{server.go,batch.go,ifaces.go,pcap_analyze.go}
+capture-image/entrypoint.sh
+ui/standalone/src/{App.jsx,api.js}
+config/manager/deployment.yaml
+hack/{install,cleanup}.sh</pre>
+
+  <p class="meta" style="margin-top:32px">Packet Capture Operator 0.1.0 · See also docs/INSTALL.md and docs/ARCHITECTURE.md</p>
+</body>
+</html>

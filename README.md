@@ -51,6 +51,8 @@ Cleanup:
 ./hack/cleanup.sh
 ```
 
+Architecture (flows, storage, code map): **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** · PDF: **[docs/PacketCapture-Operator-Architecture.pdf](docs/PacketCapture-Operator-Architecture.pdf)**
+
 Catalogue / OperatorHub: **[docs/OPERATORHUB.md](docs/OPERATORHUB.md)** · RHOCP notes: **[docs/CATALOG.md](docs/CATALOG.md)**
 
 ## Capture approach
