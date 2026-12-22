@@ -1,10 +1,52 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api'
 
 const DEFAULT_NS = 'pcap-system'
 
 function phaseClass(phase) {
   return `badge ${phase || 'Pending'}`
+}
+
+function captureKey(c) {
+  return `${c?.metadata?.namespace || ''}/${c?.metadata?.name || ''}`
+}
+
+/** Stable newest-first order (timestamp, then name) so polls don't reshuffle rows. */
+function sortCaptures(list) {
+  return (list || []).slice().sort((a, b) => {
+    const ta = a.metadata?.creationTimestamp || ''
+    const tb = b.metadata?.creationTimestamp || ''
+    if (ta !== tb) return tb.localeCompare(ta)
+    return captureKey(a).localeCompare(captureKey(b))
+  })
+}
+
+function sameCaptureView(a, b) {
+  if (!a || !b) return false
+  if (captureKey(a) !== captureKey(b)) return false
+  return (
+    a.status?.phase === b.status?.phase &&
+    a.status?.filename === b.status?.filename &&
+    a.status?.nodeName === b.status?.nodeName &&
+    a.status?.message === b.status?.message &&
+    JSON.stringify(a.status?.pipeline || []) === JSON.stringify(b.status?.pipeline || [])
+  )
+}
+
+function capturesFingerprint(list) {
+  return (list || [])
+    .map((c) => [
+      captureKey(c),
+      c.metadata?.creationTimestamp || '',
+      c.status?.phase || '',
+      c.status?.filename || '',
+      c.status?.nodeName || '',
+      (c.spec?.interfaces || []).join(','),
+      c.metadata?.labels?.['pcap.io/batch'] || '',
+      c.metadata?.labels?.['pcap.io/round'] || '',
+    ].join('|'))
+    .sort()
+    .join('\n')
 }
 
 function isPrimaryIface(name) {
@@ -84,6 +126,11 @@ export default function App() {
     maxBytes: '',
   })
 
+  const selectedRef = useRef(selected)
+  const batchSessionRef = useRef(batchSession)
+  useEffect(() => { selectedRef.current = selected }, [selected])
+  useEffect(() => { batchSessionRef.current = batchSession }, [batchSession])
+
   const refresh = useCallback(async () => {
     try {
       const [caps, nodeList, nsList] = await Promise.all([
@@ -91,21 +138,27 @@ export default function App() {
         api.listNodes(),
         api.listNamespaces(),
       ])
-      setCaptures(Array.isArray(caps) ? caps : [])
+      const list = Array.isArray(caps) ? caps : []
+      setCaptures((prev) => (capturesFingerprint(prev) === capturesFingerprint(list) ? prev : list))
       setNodes(Array.isArray(nodeList) ? nodeList : [])
       setNamespaces(Array.isArray(nsList) ? nsList : [])
       setApiOk(true)
       setError('')
-      if (selected) {
-        const fresh = (Array.isArray(caps) ? caps : []).find(
-          (c) => c.metadata?.name === selected.metadata?.name &&
-            c.metadata?.namespace === selected.metadata?.namespace,
-        )
-        if (fresh) setSelected(fresh)
+
+      const cur = selectedRef.current
+      if (cur) {
+        const fresh = list.find((c) => captureKey(c) === captureKey(cur))
+        if (fresh && !sameCaptureView(cur, fresh)) {
+          setSelected(fresh)
+        } else if (!fresh) {
+          setSelected(null)
+        }
       }
-      if (batchSession?.id && batchSession.phase === 'Running') {
+
+      const batch = batchSessionRef.current
+      if (batch?.id && batch.phase === 'Running') {
         try {
-          const sess = await api.getBatch(batchSession.id)
+          const sess = await api.getBatch(batch.id)
           setBatchSession(sess)
         } catch { /* ignore */ }
       }
@@ -113,13 +166,15 @@ export default function App() {
       setApiOk(false)
       setError(e.message)
     }
-  }, [selected, batchSession])
+  }, [])
 
   useEffect(() => {
     refresh()
     const id = setInterval(refresh, 4000)
     return () => clearInterval(id)
   }, [refresh])
+
+  const sortedCaptures = useMemo(() => sortCaptures(captures), [captures])
 
   useEffect(() => {
     if (form.targetType !== 'Pod' || !form.podNamespace) return
@@ -672,13 +727,8 @@ export default function App() {
                     </tr>
                   </thead>
                   <tbody>
-                    {captures
-                      .slice()
-                      .sort((a, b) => (b.metadata?.creationTimestamp || '').localeCompare(a.metadata?.creationTimestamp || ''))
-                      .map((c) => {
-                        const sel =
-                          selected?.metadata?.name === c.metadata?.name &&
-                          selected?.metadata?.namespace === c.metadata?.namespace
+                    {sortedCaptures.map((c) => {
+                        const sel = selected && captureKey(selected) === captureKey(c)
                         const ifacesLabel = (c.spec?.interfaces || []).length
                           ? c.spec.interfaces.join(',')
                           : 'any'
@@ -686,7 +736,7 @@ export default function App() {
                         const round = c.metadata?.labels?.['pcap.io/round']
                         return (
                           <tr
-                            key={`${c.metadata.namespace}/${c.metadata.name}`}
+                            key={captureKey(c)}
                             className={sel ? 'selected' : ''}
                             onClick={() => setSelected(c)}
                           >
@@ -715,7 +765,7 @@ export default function App() {
             )}
 
             {selected && (
-              <div className="detail">
+              <div key={captureKey(selected)} className="detail detail-enter">
                 <h3>{selected.metadata.namespace}/{selected.metadata.name}</h3>
                 <div className="pipeline">
                   {(selected.status?.pipeline || [

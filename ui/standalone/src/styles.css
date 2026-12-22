@@ -77,11 +77,13 @@ body {
   background: linear-gradient(160deg, var(--bg-2), var(--bg-1));
   border: 1px solid var(--line);
   padding: 0.55rem 0.75rem;
+}
+.stats.stats-enter .stat {
   animation: rise 0.45s ease both;
 }
-.stat:nth-child(2) { animation-delay: 0.05s; }
-.stat:nth-child(3) { animation-delay: 0.1s; }
-.stat:nth-child(4) { animation-delay: 0.15s; }
+.stats.stats-enter .stat:nth-child(2) { animation-delay: 0.05s; }
+.stats.stats-enter .stat:nth-child(3) { animation-delay: 0.1s; }
+.stats.stats-enter .stat:nth-child(4) { animation-delay: 0.15s; }
 .stat .label {
   color: var(--muted);
   font-size: 0.75rem;
@@ -288,6 +290,9 @@ tr.selected { background: rgba(61, 184, 168, 0.12); }
   border-top: 1px solid var(--line);
   padding: 1rem;
   background: var(--bg-0);
+  /* No enter animation — auto-refresh must not re-flash the panel. */
+}
+.detail.detail-enter {
   animation: slideUp 0.3s ease;
 }
 .detail h3 {
@@ -318,8 +323,14 @@ tr.selected { background: rgba(61, 184, 168, 0.12); }
   margin-top: 0.25rem;
 }
 .step.Succeeded { border-color: rgba(94, 194, 122, 0.5); }
-.step.Running { border-color: rgba(74, 163, 224, 0.55); animation: pulse 1.4s ease infinite; }
+.step.Running { border-color: rgba(74, 163, 224, 0.55); }
+.step.Running .state { color: var(--running); }
 .step.Failed { border-color: rgba(224, 90, 90, 0.55); }
+.badge.Succeeded,
+.step.Succeeded {
+  /* Avoid paint thrash from transitions on polled status updates */
+  transition: none;
+}
 .meta-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
