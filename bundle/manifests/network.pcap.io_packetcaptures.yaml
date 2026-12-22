@@ -77,9 +77,37 @@ spec:
                 snapLen:
                   type: integer
                   format: int32
+                maxFileBytes:
+                  type: integer
+                  format: int64
+                  description: Stop capture early when pcap file reaches this size.
                 ttlSecondsAfterFinished:
                   type: integer
                   format: int32
+                storage:
+                  type: object
+                  description: Where to keep or export the finished pcap.
+                  properties:
+                    type:
+                      type: string
+                      enum: [default, pvc, scp]
+                    pvcName:
+                      type: string
+                    scp:
+                      type: object
+                      properties:
+                        host:
+                          type: string
+                        user:
+                          type: string
+                        port:
+                          type: integer
+                          format: int32
+                        remoteDir:
+                          type: string
+                        secretName:
+                          type: string
+                      required: [host, secretName]
             status:
               type: object
               properties:
@@ -131,6 +159,8 @@ spec:
                       ready:
                         type: boolean
                       scope:
+                        type: string
+                      exportedTo:
                         type: string
                 conditions:
                   type: array

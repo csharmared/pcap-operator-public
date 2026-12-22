@@ -113,6 +113,14 @@ body {
   color: var(--muted);
   line-height: 1.35;
 }
+.storage-box {
+  border: 1px solid var(--line);
+  padding: 0.55rem 0.65rem 0.7rem;
+  background: var(--bg-1);
+  margin-top: 0.15rem;
+}
+.storage-seg { margin: 0.35rem 0 0.45rem; }
+.storage-box .field { margin-top: 0.45rem; }
 .field { display: grid; gap: 0.25rem; }
 .field-label {
   font-size: 0.72rem;

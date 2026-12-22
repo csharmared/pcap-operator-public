@@ -147,11 +147,16 @@ func (r *PacketCaptureReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 
 	pc.Status.Phase = pcapv1alpha1.PhaseSucceeded
 	pc.Status.Message = "Capture completed"
+	exportedTo := ""
+	if len(pc.Status.Artifacts) > 0 {
+		exportedTo = pc.Status.Artifacts[0].ExportedTo
+	}
 	pc.Status.Artifacts = []pcapv1alpha1.CaptureArtifact{{
 		Filename:    pc.Status.Filename,
 		DownloadURL: downloadURL,
 		Ready:       true,
 		Scope:       scope,
+		ExportedTo:  exportedTo,
 	}}
 
 	if err := r.Status().Update(ctx, pc); err != nil {

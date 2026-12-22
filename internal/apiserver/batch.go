@@ -28,15 +28,16 @@ type BatchTarget struct {
 
 // BatchRequest starts simultaneous or rolling multi-target captures.
 type BatchRequest struct {
-	Mode        string        `json:"mode"` // simultaneous | rolling
-	Namespace   string        `json:"namespace"`
-	Duration    string        `json:"duration"`
-	Filter      string        `json:"filter"`
-	MatchIPs    []string      `json:"matchIPs,omitempty"`
-	MaxRounds   int           `json:"maxRounds,omitempty"`
-	MinBytes    int64         `json:"minBytes,omitempty"`
-	MaxBytes    int64         `json:"maxBytes,omitempty"`
-	Targets     []BatchTarget `json:"targets"`
+	Mode        string                           `json:"mode"` // simultaneous | rolling
+	Namespace   string                           `json:"namespace"`
+	Duration    string                           `json:"duration"`
+	Filter      string                           `json:"filter"`
+	MatchIPs    []string                         `json:"matchIPs,omitempty"`
+	MaxRounds   int                              `json:"maxRounds,omitempty"`
+	MinBytes    int64                            `json:"minBytes,omitempty"`
+	MaxBytes    int64                            `json:"maxBytes,omitempty"`
+	Targets     []BatchTarget                    `json:"targets"`
+	Storage     *pcapv1alpha1.ArtifactStorageSpec `json:"storage,omitempty"`
 }
 
 // BatchSession is the live status of a multi-target run.
@@ -325,6 +326,9 @@ func (s *Server) createRoundCaptures(ctx context.Context, batchID string, round 
 		if req.MaxBytes > 0 {
 			mb := req.MaxBytes
 			spec.MaxFileBytes = &mb
+		}
+		if req.Storage != nil {
+			spec.Storage = req.Storage.DeepCopy()
 		}
 		switch t.Type {
 		case "Node":

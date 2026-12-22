@@ -8,13 +8,43 @@ What backs that directory, and whether files are also copied remotely, is config
 
 ## Options
 
+### Per-capture (dashboard / CR `spec.storage`) — preferred
+
+In the dashboard, **above Start capture**, choose:
+
+| Type | Fields | Behavior |
+|------|--------|----------|
+| **Default** | — | Keep on operator `/artifacts` |
+| **PVC** | PVC name | After upload, copy into that PVC (same namespace) |
+| **SCP / bastion** | host, user, remote dir, SSH Secret | After upload, SCP using Secret `ssh-privatekey` |
+
+Example CR snippet:
+
+```yaml
+spec:
+  storage:
+    type: scp
+    scp:
+      host: bastion.example.com
+      user: lab-user
+      remoteDir: /tmp/pcaps
+      secretName: pcap-scp
+```
+
+Create the Secret yourself (do **not** commit keys or host passwords):
+
+```bash
+oc -n pcap-system create secret generic pcap-scp \
+  --from-file=ssh-privatekey=$HOME/.ssh/id_ed25519
+```
+
+### Operator-wide (Deployment env) — still supported
+
 | Mode | Env | Behavior |
 |------|-----|----------|
-| **Default** | `PCAP_ARTIFACT_STORAGE=emptyDir` (or unset) | Ephemeral volume on the operator pod (current 0.1.0 behavior) |
-| **PVC / PV** | `PCAP_ARTIFACT_STORAGE=pvc` + `PCAP_ARTIFACT_PVC_NAME` | Durable volume for larger pcaps; survives pod restart |
-| **SCP export** | `PCAP_ARTIFACT_EXPORT=scp` + SCP env | After upload, copy file to `user@host:remoteDir` (e.g. bastion) |
-
-PVC and SCP can be combined: store on PVC, also offload to bastion.
+| **Default** | `PCAP_ARTIFACT_STORAGE=emptyDir` (or unset) | Ephemeral volume on the operator pod |
+| **PVC** | `PCAP_ARTIFACT_STORAGE=pvc` + `PCAP_ARTIFACT_PVC_NAME` | Operator `/artifacts` backed by a PVC |
+| **SCP** | `PCAP_ARTIFACT_EXPORT=scp` + SCP env | Export every upload (legacy) |
 
 ## PVC setup
 

@@ -67,6 +67,51 @@ type PacketCaptureSpec struct {
 	// TTLSecondsAfterFinished cleans up Job/artifacts after success. Default 3600.
 	// +optional
 	TTLSecondsAfterFinished *int32 `json:"ttlSecondsAfterFinished,omitempty"`
+
+	// Storage selects where the finished pcap should be kept / exported.
+	// default = operator local /artifacts; pvc = copy into a PVC; scp = copy to a remote host.
+	// +optional
+	Storage *ArtifactStorageSpec `json:"storage,omitempty"`
+}
+
+// ArtifactStorageType is the capture artifact destination.
+// +kubebuilder:validation:Enum=default;pvc;scp
+type ArtifactStorageType string
+
+const (
+	ArtifactStorageDefault ArtifactStorageType = "default"
+	ArtifactStoragePVC     ArtifactStorageType = "pvc"
+	ArtifactStorageSCP     ArtifactStorageType = "scp"
+)
+
+// ArtifactStorageSpec configures per-capture artifact destination.
+type ArtifactStorageSpec struct {
+	// Type is default, pvc, or scp. Empty means default.
+	// +optional
+	Type ArtifactStorageType `json:"type,omitempty"`
+
+	// PVCName is required when Type=pvc (PVC in the same namespace as the capture).
+	// +optional
+	PVCName string `json:"pvcName,omitempty"`
+
+	// SCP is required when Type=scp.
+	// +optional
+	SCP *ArtifactSCPSpec `json:"scp,omitempty"`
+}
+
+// ArtifactSCPSpec copies the pcap to a remote host over SCP.
+// Credentials come from SecretName (keys: ssh-privatekey, optional known_hosts).
+type ArtifactSCPSpec struct {
+	Host string `json:"host"`
+	// +optional
+	User string `json:"user,omitempty"`
+	// +optional
+	Port int32 `json:"port,omitempty"`
+	// RemoteDir is the destination directory on the remote host.
+	// +optional
+	RemoteDir string `json:"remoteDir,omitempty"`
+	// SecretName references a Secret in the capture namespace.
+	SecretName string `json:"secretName"`
 }
 
 // CaptureTarget identifies a node or pod.
@@ -151,6 +196,9 @@ type CaptureArtifact struct {
 	Ready       bool   `json:"ready"`
 	// Scope is "node" or "pod" (matches filename suffix).
 	Scope string `json:"scope,omitempty"`
+	// ExportedTo is a remote/PVC location when storage export succeeded.
+	// +optional
+	ExportedTo string `json:"exportedTo,omitempty"`
 }
 
 // +kubebuilder:object:root=true

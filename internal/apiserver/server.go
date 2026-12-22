@@ -55,6 +55,9 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.HandleFunc("/api/v1/batches", s.handleBatches)
 	mux.HandleFunc("/api/v1/batches/", s.handleBatchSub)
 	mux.HandleFunc("/api/v1/upload/", s.handleUpload)
+	mux.HandleFunc("/api/v1/artifacts/", s.handleArtifactRaw)
+	mux.HandleFunc("/api/v1/pvcs", s.handlePVCs)
+	mux.HandleFunc("/api/v1/secrets", s.handleSecrets)
 
 	if s.UIDir != "" {
 		if st, err := os.Stat(s.UIDir); err == nil && st.IsDir() {
@@ -313,19 +316,148 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	log.Info("artifact uploaded", "filename", name, "bytes", n)
 
 	resp := map[string]any{"filename": name, "bytes": n}
-	if s.Exporter != nil && s.Exporter.Method() != artifacts.ExportNone {
+	exportedTo := ""
+
+	// Prefer per-capture storage from the PacketCapture CR when present.
+	if pc, err := artifacts.FindCaptureByFilename(r.Context(), s.Client, name); err == nil && pc.Spec.Storage != nil {
+		store := artifacts.NormalizeStorage(pc.Spec.Storage)
+		switch store.Type {
+		case pcapv1alpha1.ArtifactStorageSCP:
+			exp, expErr := artifacts.ResolveExporter(r.Context(), s.Client, pc.Namespace, store)
+			if expErr != nil {
+				log.Error(expErr, "resolve scp exporter", "capture", pc.Name)
+				resp["exportError"] = expErr.Error()
+			} else {
+				remote, e2 := exp.Export(r.Context(), dst, name)
+				if e2 != nil {
+					log.Error(e2, "per-capture scp export failed", "capture", pc.Name)
+					resp["exportError"] = e2.Error()
+				} else {
+					exportedTo = remote
+				}
+			}
+		case pcapv1alpha1.ArtifactStoragePVC:
+			src := fmt.Sprintf("http://pcap-operator.%s.svc/api/v1/artifacts/%s", s.OperatorNamespace, name)
+			remote, e2 := artifacts.CopyToPVC(r.Context(), s.Client, artifacts.PVCCopyOptions{
+				Namespace: pc.Namespace,
+				PVCName:   store.PVCName,
+				Filename:  name,
+				SourceURL: src,
+				Image:     s.CaptureImage,
+			})
+			if e2 != nil {
+				log.Error(e2, "per-capture pvc export failed", "capture", pc.Name)
+				resp["exportError"] = e2.Error()
+			} else {
+				exportedTo = remote
+			}
+		}
+		if exportedTo != "" {
+			resp["exportedTo"] = exportedTo
+			resp["exportMethod"] = string(store.Type)
+			_ = s.patchArtifactExport(r.Context(), pc, exportedTo)
+		}
+	} else if s.Exporter != nil && s.Exporter.Method() != artifacts.ExportNone {
 		remote, expErr := s.Exporter.Export(r.Context(), dst, name)
 		if expErr != nil {
 			log.Error(expErr, "artifact remote export failed", "filename", name, "method", s.Exporter.Method())
 			resp["exportError"] = expErr.Error()
 			resp["exportMethod"] = string(s.Exporter.Method())
-		} else {
+		} else if remote != "" {
 			log.Info("artifact exported", "filename", name, "remote", remote, "method", s.Exporter.Method())
 			resp["exportedTo"] = remote
 			resp["exportMethod"] = string(s.Exporter.Method())
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) patchArtifactExport(ctx context.Context, pc *pcapv1alpha1.PacketCapture, exportedTo string) error {
+	if len(pc.Status.Artifacts) == 0 {
+		pc.Status.Artifacts = []pcapv1alpha1.CaptureArtifact{{
+			Filename:   pc.Status.Filename,
+			Ready:      true,
+			ExportedTo: exportedTo,
+		}}
+	} else {
+		pc.Status.Artifacts[0].ExportedTo = exportedTo
+	}
+	return s.Client.Status().Update(ctx, pc)
+}
+
+// handleArtifactRaw streams a file from ArtifactsDir by basename (cluster-internal copy jobs).
+func (s *Server) handleArtifactRaw(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	name := filepath.Base(strings.TrimPrefix(r.URL.Path, "/api/v1/artifacts/"))
+	if name == "" || name == "." || !strings.HasSuffix(name, ".pcap") {
+		http.Error(w, "invalid filename", http.StatusBadRequest)
+		return
+	}
+	path := filepath.Join(s.ArtifactsDir, name)
+	f, err := os.Open(path)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	defer f.Close()
+	w.Header().Set("Content-Type", "application/vnd.tcpdump.pcap")
+	_, _ = io.Copy(w, f)
+}
+
+func (s *Server) handlePVCs(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	ns := r.URL.Query().Get("namespace")
+	if ns == "" {
+		ns = s.OperatorNamespace
+	}
+	list := &corev1.PersistentVolumeClaimList{}
+	if err := s.Client.List(r.Context(), list, client.InNamespace(ns)); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	out := make([]map[string]any, 0, len(list.Items))
+	for _, pvc := range list.Items {
+		out = append(out, map[string]any{
+			"name":      pvc.Name,
+			"namespace": pvc.Namespace,
+			"phase":     string(pvc.Status.Phase),
+			"capacity":  pvc.Status.Capacity.Storage().String(),
+		})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleSecrets(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	ns := r.URL.Query().Get("namespace")
+	if ns == "" {
+		ns = s.OperatorNamespace
+	}
+	list := &corev1.SecretList{}
+	if err := s.Client.List(r.Context(), list, client.InNamespace(ns)); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	out := make([]map[string]string, 0)
+	for _, sec := range list.Items {
+		if _, ok := sec.Data["ssh-privatekey"]; !ok {
+			continue
+		}
+		out = append(out, map[string]string{
+			"name":      sec.Name,
+			"namespace": sec.Namespace,
+		})
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func nodeRoles(n *corev1.Node) []string {

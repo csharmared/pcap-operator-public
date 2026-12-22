@@ -34,4 +34,8 @@ export const api = {
     req('/api/v1/batches', { method: 'POST', body: JSON.stringify(body) }),
   getBatch: (id) => req(`/api/v1/batches/${encodeURIComponent(id)}`),
   listBatches: () => req('/api/v1/batches'),
+  listPVCs: (namespace) =>
+    req(`/api/v1/pvcs${namespace ? `?namespace=${encodeURIComponent(namespace)}` : ''}`),
+  listSSHSecrets: (namespace) =>
+    req(`/api/v1/secrets${namespace ? `?namespace=${encodeURIComponent(namespace)}` : ''}`),
 }

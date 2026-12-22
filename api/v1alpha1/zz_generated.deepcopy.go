@@ -94,6 +94,46 @@ func (in *PacketCaptureSpec) DeepCopyInto(out *PacketCaptureSpec) {
 		*out = new(int32)
 		**out = **in
 	}
+	if in.Storage != nil {
+		in, out := &in.Storage, &out.Storage
+		*out = new(ArtifactStorageSpec)
+		(*in).DeepCopyInto(*out)
+	}
+}
+
+// DeepCopyInto copies ArtifactStorageSpec.
+func (in *ArtifactStorageSpec) DeepCopyInto(out *ArtifactStorageSpec) {
+	*out = *in
+	if in.SCP != nil {
+		in, out := &in.SCP, &out.SCP
+		*out = new(ArtifactSCPSpec)
+		**out = **in
+	}
+}
+
+// DeepCopy creates a new ArtifactStorageSpec.
+func (in *ArtifactStorageSpec) DeepCopy() *ArtifactStorageSpec {
+	if in == nil {
+		return nil
+	}
+	out := new(ArtifactStorageSpec)
+	in.DeepCopyInto(out)
+	return out
+}
+
+// DeepCopyInto copies ArtifactSCPSpec.
+func (in *ArtifactSCPSpec) DeepCopyInto(out *ArtifactSCPSpec) {
+	*out = *in
+}
+
+// DeepCopy creates a new ArtifactSCPSpec.
+func (in *ArtifactSCPSpec) DeepCopy() *ArtifactSCPSpec {
+	if in == nil {
+		return nil
+	}
+	out := new(ArtifactSCPSpec)
+	in.DeepCopyInto(out)
+	return out
 }
 
 // DeepCopy creates a new PacketCaptureSpec.

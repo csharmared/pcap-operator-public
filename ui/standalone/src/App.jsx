@@ -124,24 +124,39 @@ export default function App() {
     maxRounds: '5',
     minBytes: '64',
     maxBytes: '',
+    storageType: 'default', // default | pvc | scp
+    pvcName: '',
+    scpHost: '',
+    scpUser: '',
+    scpRemoteDir: '/tmp/pcaps',
+    scpSecretName: '',
   })
+  const [pvcs, setPvcs] = useState([])
+  const [sshSecrets, setSshSecrets] = useState([])
 
   const selectedRef = useRef(selected)
   const batchSessionRef = useRef(batchSession)
+  const formNsRef = useRef(form.namespace)
   useEffect(() => { selectedRef.current = selected }, [selected])
   useEffect(() => { batchSessionRef.current = batchSession }, [batchSession])
+  useEffect(() => { formNsRef.current = form.namespace }, [form.namespace])
 
   const refresh = useCallback(async () => {
     try {
-      const [caps, nodeList, nsList] = await Promise.all([
+      const ns = formNsRef.current || DEFAULT_NS
+      const [caps, nodeList, nsList, pvcList, secretList] = await Promise.all([
         api.listCaptures(),
         api.listNodes(),
         api.listNamespaces(),
+        api.listPVCs(ns).catch(() => []),
+        api.listSSHSecrets(ns).catch(() => []),
       ])
       const list = Array.isArray(caps) ? caps : []
       setCaptures((prev) => (capturesFingerprint(prev) === capturesFingerprint(list) ? prev : list))
       setNodes(Array.isArray(nodeList) ? nodeList : [])
       setNamespaces(Array.isArray(nsList) ? nsList : [])
+      setPvcs(Array.isArray(pvcList) ? pvcList : [])
+      setSshSecrets(Array.isArray(secretList) ? secretList : [])
       setApiOk(true)
       setError('')
 
@@ -307,6 +322,25 @@ export default function App() {
     })
   }
 
+  function buildStorageSpec() {
+    const t = form.storageType || 'default'
+    if (t === 'pvc') {
+      return { type: 'pvc', pvcName: form.pvcName }
+    }
+    if (t === 'scp') {
+      return {
+        type: 'scp',
+        scp: {
+          host: form.scpHost,
+          user: form.scpUser || undefined,
+          remoteDir: form.scpRemoteDir || '/tmp/pcaps',
+          secretName: form.scpSecretName,
+        },
+      }
+    }
+    return { type: 'default' }
+  }
+
   function buildSpec(targetType, { nodeName, podNamespace, podName, interfaces }) {
     const selectedIfaces = (interfaces || []).filter((n) => n && n !== 'any')
     const spec = {
@@ -314,6 +348,7 @@ export default function App() {
       duration: form.duration || '30s',
       filter: form.filter || '',
       ttlSecondsAfterFinished: 3600,
+      storage: buildStorageSpec(),
     }
     if (selectedIfaces.length) spec.interfaces = selectedIfaces
     if (targetType === 'Node') spec.target.nodeName = nodeName
@@ -321,8 +356,77 @@ export default function App() {
     return spec
   }
 
+  function validateStorage() {
+    if (form.storageType === 'pvc' && !form.pvcName) {
+      return 'Select a PVC name for PVC storage'
+    }
+    if (form.storageType === 'scp') {
+      if (!form.scpHost) return 'SCP host is required'
+      if (!form.scpSecretName) return 'Select an SSH secret for SCP (create one in the namespace first)'
+    }
+    return ''
+  }
+
+  function StorageFields() {
+    return (
+      <div className="field storage-box">
+        <span className="field-label">Where to store pcap</span>
+        <div className="seg storage-seg">
+          <button type="button" className={form.storageType === 'default' ? 'active' : ''} onClick={() => setForm({ ...form, storageType: 'default' })}>Default</button>
+          <button type="button" className={form.storageType === 'pvc' ? 'active' : ''} onClick={() => setForm({ ...form, storageType: 'pvc' })}>PVC</button>
+          <button type="button" className={form.storageType === 'scp' ? 'active' : ''} onClick={() => setForm({ ...form, storageType: 'scp' })}>SCP / bastion</button>
+        </div>
+        <span className="iface-note">
+          Default keeps the file on the operator volume. PVC copies into a claim in this namespace. SCP copies to a remote host using an SSH Secret (never paste keys in the UI).
+        </span>
+        {form.storageType === 'pvc' && (
+          <CompactSelect
+            label="PVC name"
+            value={form.pvcName}
+            onChange={(v) => setForm({ ...form, pvcName: v })}
+            options={pvcs.map((p) => ({ value: p.name, label: `${p.name}${p.phase ? ` (${p.phase})` : ''}${p.capacity ? ` · ${p.capacity}` : ''}` }))}
+            placeholder={pvcs.length ? 'Select PVC…' : 'No PVCs in namespace'}
+            required
+          />
+        )}
+        {form.storageType === 'scp' && (
+          <>
+            <label className="field">
+              <span className="field-label">Remote host</span>
+              <input className="compact-input mono" value={form.scpHost} onChange={(e) => setForm({ ...form, scpHost: e.target.value })} placeholder="bastion.example.com" required />
+            </label>
+            <label className="field">
+              <span className="field-label">SSH user</span>
+              <input className="compact-input" value={form.scpUser} onChange={(e) => setForm({ ...form, scpUser: e.target.value })} placeholder="lab-user" />
+            </label>
+            <label className="field">
+              <span className="field-label">Remote directory</span>
+              <input className="compact-input mono" value={form.scpRemoteDir} onChange={(e) => setForm({ ...form, scpRemoteDir: e.target.value })} placeholder="/tmp/pcaps" />
+            </label>
+            <CompactSelect
+              label="SSH Secret"
+              value={form.scpSecretName}
+              onChange={(v) => setForm({ ...form, scpSecretName: v })}
+              options={sshSecrets.map((s) => s.name)}
+              placeholder={sshSecrets.length ? 'Select secret…' : 'No ssh-privatekey Secrets found'}
+              required
+            />
+            <span className="iface-note">
+              Create with: oc -n {form.namespace || DEFAULT_NS} create secret generic pcap-scp --from-file=ssh-privatekey=PATH_TO_KEY
+            </span>
+          </>
+        )}
+      </div>
+    )
+  }
+
   async function onCreate(e) {
     e.preventDefault()
+    const storageErr = validateStorage()
+    if (storageErr) {
+      setError(storageErr)
+      return
+    }
     setBusy(true)
     setError('')
     try {
@@ -388,6 +492,11 @@ export default function App() {
       setError('Rolling mode requires at least one match IP (traffic flow filter)')
       return
     }
+    const storageErr = validateStorage()
+    if (storageErr) {
+      setError(storageErr)
+      return
+    }
     setBusy(true)
     setError('')
     try {
@@ -402,6 +511,7 @@ export default function App() {
         minBytes: parseInt(form.minBytes, 10) || 64,
         maxBytes: parseInt(form.maxBytes, 10) || 0,
         targets: buildBatchTargets(),
+        storage: buildStorageSpec(),
       })
       setBatchSession(sess)
       await refresh()
@@ -547,6 +657,7 @@ export default function App() {
                   <span className="field-label">BPF filter</span>
                   <input className="compact-input mono" value={form.filter} onChange={(e) => setForm({ ...form, filter: e.target.value })} placeholder="tcp port 443" />
                 </label>
+                <StorageFields />
                 <button className="primary" type="submit" disabled={busy}>{busy ? 'Starting…' : 'Start capture'}</button>
                 {error && <div className="error">{error}</div>}
               </form>
@@ -680,6 +791,8 @@ export default function App() {
                   <input className="compact-input mono" value={form.filter} onChange={(e) => setForm({ ...form, filter: e.target.value })} placeholder="tcp port 443" />
                 </label>
 
+                <StorageFields />
+
                 <button className="primary" type="submit" disabled={busy}>
                   {busy
                     ? 'Starting…'
@@ -786,6 +899,8 @@ export default function App() {
                   <div><span>Interfaces</span><strong>{(selected.spec?.interfaces || []).join(', ') || 'any'}</strong></div>
                   <div><span>Node</span><strong>{selected.status?.nodeName || '—'}</strong></div>
                   <div><span>Filename</span><strong className="truncate">{selected.status?.filename || '—'}</strong></div>
+                  <div><span>Storage</span><strong>{selected.spec?.storage?.type || 'default'}</strong></div>
+                  <div><span>Exported</span><strong className="truncate">{selected.status?.artifacts?.[0]?.exportedTo || '—'}</strong></div>
                 </div>
                 <div className="row-actions">
                   {selected.status?.phase === 'Succeeded' && (
