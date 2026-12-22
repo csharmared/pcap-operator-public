@@ -45,6 +45,12 @@ oc -n pcap-system get route pcap-dashboard
 
 In the OpenShift console: **Ecosystem → Installed Operators → Packet Capture Operator → Subscription**.
 
+Cleanup:
+
+```bash
+./hack/cleanup.sh
+```
+
 Catalogue / OperatorHub: **[docs/OPERATORHUB.md](docs/OPERATORHUB.md)** · RHOCP notes: **[docs/CATALOG.md](docs/CATALOG.md)**
 
 ## Capture approach

@@ -76,18 +76,15 @@ oc -n pcap-system get route pcap-dashboard
 ## Uninstall
 
 ```bash
-oc delete packetcaptures.network.pcap.io --all -A --wait=false || true
-oc -n pcap-system delete csv pcap-operator.v0.1.0 --ignore-not-found
-oc -n pcap-system delete operatorgroup pcap-operator --ignore-not-found
-oc delete consolelink pcap-dashboard-link --ignore-not-found
-oc delete consoleplugin pcap-console-plugin --ignore-not-found
-oc delete -f config/console-plugin/deployment.yaml --ignore-not-found
-oc delete -f config/route/route.yaml --ignore-not-found
-oc delete -f config/rbac/role.yaml --ignore-not-found
-oc delete -f config/scc/pcap-capture-scc.yaml --ignore-not-found
-oc delete -f config/crd/bases/network.pcap.io_packetcaptures.yaml --ignore-not-found
-oc delete -f config/build/buildconfigs.yaml --ignore-not-found
-oc delete ns pcap-system --wait=false || true
+./hack/cleanup.sh
+```
+
+Optional:
+
+```bash
+DELETE_NS=0 ./hack/cleanup.sh          # keep namespace
+KEEP_CRD=1 ./hack/cleanup.sh           # leave PacketCapture CRD
+PCAP_NAMESPACE=my-ns ./hack/cleanup.sh # custom namespace
 ```
 
 ## OLM bundle / catalog (optional)
